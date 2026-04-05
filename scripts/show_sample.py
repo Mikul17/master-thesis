@@ -9,13 +9,16 @@ from matplotlib.animation import FuncAnimation, PillowWriter
 from numpy.typing import NDArray
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_ROOT = PROJECT_ROOT / "data" / "raw" / "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
+DATA_ROOT = (
+    PROJECT_ROOT / "data" / "raw" / "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
+)
 CASE_ID = "BraTS-GLI-00000-000"
 MODALITIES = ["t1n", "t1c", "t2w", "t2f"]
 
 
 def load_volume(path: Path) -> NDArray[np.float32]:
     return np.asarray(nib.load(str(path)).get_fdata(), dtype=np.float32)
+
 
 def animate_case(
     volumes: dict[str, NDArray[np.float32]],
@@ -25,7 +28,9 @@ def animate_case(
     fps: int = 10,
 ) -> None:
     depth = volumes["t1c"].shape[2]
-    vminmax = {name: (float(vol.min()), float(vol.max())) for name, vol in volumes.items()}
+    vminmax = {
+        name: (float(vol.min()), float(vol.max())) for name, vol in volumes.items()
+    }
 
     fig, axes = plt.subplots(1, 5, figsize=(12, 3), dpi=72)
     images = []
@@ -61,7 +66,9 @@ def animate_case(
     axes[4].set_title("T1C + segmentation\n(1=NCR, 2=ED, 3=ET)")
     axes[4].axis("off")
 
-    suptitle = fig.suptitle(f"BraTS 2023 sample: {case_id} (slice z=0/{depth - 1})", fontsize=13)
+    suptitle = fig.suptitle(
+        f"BraTS 2023 sample: {case_id} (slice z=0/{depth - 1})", fontsize=13
+    )
     fig.tight_layout()
 
     def update(z: int) -> list:
@@ -106,7 +113,9 @@ def main() -> None:
     fig.savefig(out_path, dpi=100, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved: {out_path}")
-    print(f"Volume shape: {volumes['t1c'].shape}, seg labels: {sorted(np.unique(seg).astype(int).tolist())}")
+    print(
+        f"Volume shape: {volumes['t1c'].shape}, seg labels: {sorted(np.unique(seg).astype(int).tolist())}"
+    )
 
     gif_path = PROJECT_ROOT / "results" / "figures" / "sample_case.gif"
     animate_case(volumes, seg, CASE_ID, gif_path)
