@@ -1,0 +1,47 @@
+name: brats
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - jupyter
+  - ipykernel
+  - pip:
+      # --- Core DL ---
+      - torch
+      - torchvision
+      - torchaudio
+      - torchmetrics
+      # --- Medical imaging ---
+      - monai
+      - nibabel
+      - simpleitk
+      - itk
+      # --- Classical CV / IO ---
+      - scikit-image
+      - scikit-learn
+      - opencv-python
+      - Pillow
+      # --- Scientific stack ---
+      - numpy
+      - scipy
+      - pandas
+      - einops
+      # --- Visualization ---
+      - matplotlib
+      - seaborn
+      - plotly
+      # --- Experiment management ---
+      - tensorboard
+      - wandb
+      - hydra-core
+      - omegaconf
+      - pyyaml
+      # --- Utilities ---
+      - tqdm
+      - rich
+      - python-dotenv
+      # --- Code quality ---
+      - black
+      - ruff
+      - mypy
