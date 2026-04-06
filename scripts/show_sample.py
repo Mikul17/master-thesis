@@ -34,7 +34,7 @@ def animate_case(
 
     fig, axes = plt.subplots(1, 5, figsize=(12, 3), dpi=72)
     images = []
-    for ax, name in zip(axes[:4], MODALITIES):
+    for ax, name in zip(axes[:4], MODALITIES, strict=True):
         vmin, vmax = vminmax[name]
         im = ax.imshow(
             np.rot90(volumes[name][:, :, 0]),
@@ -72,7 +72,7 @@ def animate_case(
     fig.tight_layout()
 
     def update(z: int) -> list:
-        for im, name in zip(images, MODALITIES):
+        for im, name in zip(images, MODALITIES, strict=True):
             im.set_data(np.rot90(volumes[name][:, :, z]))
         base_im.set_data(np.rot90(volumes["t1c"][:, :, z]))
         seg_slice = np.rot90(seg[:, :, z])
@@ -84,6 +84,34 @@ def animate_case(
     anim = FuncAnimation(fig, update, frames=depth, interval=1000 // fps, blit=False)
     anim.save(str(out_path), writer=PillowWriter(fps=fps))
     plt.close(fig)
+    print(f"Saved gif: {out_path}")
+
+
+def save_sample_slice(
+    volumes: dict[str, NDArray[np.float32]], seg: NDArray[np.float32], case_id: str
+) -> None:
+    modality = MODALITIES[0]
+    z = volumes[modality].shape[2] // 2
+
+    fig, axes = plt.subplots(1, 5, figsize=(18, 4))
+    for ax, name in zip(axes[:4], MODALITIES, strict=True):
+        ax.imshow(np.rot90(volumes[name][:, :, z]), cmap="gray")
+        ax.set_title(name.upper())
+        ax.axis("off")
+    axes[4].imshow(np.rot90(volumes[modality][:, :, z]), cmap="gray")
+    seg_slice = np.rot90(seg[:, :, z])
+    masked = np.ma.masked_where(seg_slice == 0, seg_slice)
+    axes[4].imshow(masked, cmap="jet", alpha=0.5, vmin=1, vmax=3)
+    axes[4].set_title(f"{modality.upper()} + segmentation\n(1=NCR, 2=ED, 3=ET)")
+    axes[4].axis("off")
+
+    fig.suptitle(f"BraTS 2023 sample: {case_id} (slice z={z})", fontsize=13)
+    fig.tight_layout()
+    out_path = PROJECT_ROOT / "results" / "figures" / "sample_case.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=100, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved figure: {out_path}")
 
 
 def main() -> None:
@@ -91,35 +119,14 @@ def main() -> None:
     volumes = {m: load_volume(case_dir / f"{CASE_ID}-{m}.nii.gz") for m in MODALITIES}
     seg = load_volume(case_dir / f"{CASE_ID}-seg.nii.gz")
 
-    z = volumes["t1c"].shape[2] // 2
-
-    fig, axes = plt.subplots(1, 5, figsize=(18, 4))
-    for ax, name in zip(axes[:4], MODALITIES):
-        ax.imshow(np.rot90(volumes[name][:, :, z]), cmap="gray")
-        ax.set_title(name.upper())
-        ax.axis("off")
-    axes[4].imshow(np.rot90(volumes["t1c"][:, :, z]), cmap="gray")
-    seg_slice = np.rot90(seg[:, :, z])
-    masked = np.ma.masked_where(seg_slice == 0, seg_slice)
-    axes[4].imshow(masked, cmap="jet", alpha=0.5, vmin=1, vmax=3)
-    axes[4].set_title("T1C + segmentation\n(1=NCR, 2=ED, 3=ET)")
-    axes[4].axis("off")
-
-    fig.suptitle(f"BraTS 2023 sample: {CASE_ID} (slice z={z})", fontsize=13)
-    fig.tight_layout()
-
-    out_path = PROJECT_ROOT / "results" / "figures" / "sample_case.png"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=100, bbox_inches="tight")
-    plt.close(fig)
-    print(f"Saved: {out_path}")
     print(
         f"Volume shape: {volumes['t1c'].shape}, seg labels: {sorted(np.unique(seg).astype(int).tolist())}"
     )
 
+    save_sample_slice(volumes, seg, CASE_ID)
+
     gif_path = PROJECT_ROOT / "results" / "figures" / "sample_case.gif"
     animate_case(volumes, seg, CASE_ID, gif_path)
-    print(f"Saved: {gif_path}")
 
 
 if __name__ == "__main__":

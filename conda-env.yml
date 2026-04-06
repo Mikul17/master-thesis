@@ -43,5 +43,6 @@ dependencies:
       - python-dotenv
       # --- Code quality ---
       - black
+      - black[jupyter]
       - ruff
       - mypy

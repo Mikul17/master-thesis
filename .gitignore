@@ -3,6 +3,7 @@
 
 # Data & experiment artifacts (large / not reproducible in git)
 data/
+!src/data
 experiments/
 wandb/
 outputs/
