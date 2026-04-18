@@ -1,0 +1,15 @@
+defaults:
+  - model: unet2d
+  - training: default
+  - _self_
+
+seed: 42
+run_name: unet2d_default
+device: auto
+
+data:
+  root: ./data/raw/ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData
+  cache_dir: ./data/cache
+  val_frac: 0.15
+  test_frac: 0.15
+  limit_cases: null

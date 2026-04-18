@@ -1,0 +1,6 @@
+# Placeholder — implement src.models.unet3d.UNet3D in a later iteration.
+# _target_: src.models.unet3d.UNet3D
+# in_channels: 4
+# out_channels: 3
+# base_channels: 32
+# depth: 4
