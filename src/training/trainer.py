@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import torch
+from omegaconf import DictConfig, OmegaConf
+from torch.utils.data import DataLoader
+from torch.utils.tensorboard import SummaryWriter
+from tqdm import tqdm
+
+from src.training.utils import RunningMean, get_device, resolve_run_dir
+
+log = logging.getLogger(__name__)
+
+CHANNEL_NAMES = ("WT", "TC", "ET")
+
+
+def dice_per_channel(
+    logits: torch.Tensor,
+    target: torch.Tensor,
+    threshold: float = 0.5,
+    smooth: float = 1.0,
+) -> torch.Tensor:
+    """Per-channel Dice on thresholded sigmoid. Returns tensor of shape (C,)."""
+    pred = (torch.sigmoid(logits) > threshold).float()
+    dims = (0,) + tuple(range(2, pred.ndim))  # reduce over batch + spatial
+    intersection = (pred * target).sum(dim=dims)
+    cardinality = pred.sum(dim=dims) + target.sum(dim=dims)
+    return (2.0 * intersection + smooth) / (cardinality + smooth)
+
+
+class Trainer:
+    def __init__(
+        self,
+        model: torch.nn.Module,
+        loaders: tuple[DataLoader, DataLoader],
+        loss_fn: torch.nn.Module,
+        optimizer: torch.optim.Optimizer,
+        scheduler: torch.optim.lr_scheduler.LRScheduler | None,
+        cfg: DictConfig,
+    ) -> None:
+        self.cfg = cfg
+        self.device = get_device(cfg.get("device", "auto"))
+        self.model = model.to(self.device)
+        self.train_loader, self.val_loader = loaders
+        self.loss_fn = loss_fn
+        self.optimizer = optimizer
+        self.scheduler = scheduler
+
+        self.epochs = int(cfg.training.epochs)
+        self.val_every = int(cfg.training.get("val_every", 1))
+        self.use_amp = (
+            bool(cfg.training.get("amp", True)) and self.device.type == "cuda"
+        )
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+
+        self.run_dir: Path = resolve_run_dir(cfg.run_name)
+        (self.run_dir / "ckpts").mkdir(parents=True, exist_ok=True)
+
+        self.tb: SummaryWriter | None = None
+        if cfg.training.logging.get("tb", True):
+            self.tb = SummaryWriter(log_dir=str(self.run_dir / "tb"))
+
+        self.wandb = None
+        if cfg.training.logging.get("wandb", False):
+            import wandb
+
+            wandb.init(
+                project=cfg.training.logging.get("wandb_project", "brats-2d"),
+                name=cfg.run_name,
+                config=OmegaConf.to_container(cfg, resolve=True),
+            )
+            self.wandb = wandb
+
+        self.best_metric = -1.0
+        self.global_step = 0
+
+    def fit(self) -> None:
+        for epoch in range(1, self.epochs + 1):
+            train_loss = self._train_epoch(epoch)
+            log.info("epoch %d train_loss=%.4f", epoch, train_loss)
+
+            if epoch % self.val_every == 0:
+                val_loss, dice = self._validate(epoch)
+                mean_dice = float(dice.mean())
+                log.info(
+                    "epoch %d val_loss=%.4f dice_mean=%.4f (%s)",
+                    epoch,
+                    val_loss,
+                    mean_dice,
+                    ", ".join(
+                        f"{n}={d:.3f}"
+                        for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=False)
+                    ),
+                )
+                if mean_dice > self.best_metric:
+                    self.best_metric = mean_dice
+                    self._save_ckpt("best.pt", epoch, mean_dice)
+
+            if self.scheduler is not None:
+                self.scheduler.step()
+
+        self._save_ckpt("last.pt", self.epochs, self.best_metric)
+        if self.tb is not None:
+            self.tb.close()
+        if self.wandb is not None:
+            self.wandb.finish()
+
+    def _train_epoch(self, epoch: int) -> float:
+        self.model.train()
+        meter = RunningMean()
+        pbar = tqdm(self.train_loader, desc=f"train {epoch}", leave=False)
+        for batch in pbar:
+            image = batch["image"].to(self.device, non_blocking=True)
+            label = batch["label"].to(self.device, non_blocking=True)
+
+            self.optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast("cuda", enabled=self.use_amp):
+                logits = self.model(image)
+                loss = self.loss_fn(logits, label)
+
+            self.scaler.scale(loss).backward()
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+
+            meter.update(loss.item(), image.size(0))
+            self.global_step += 1
+            if self.tb is not None:
+                self.tb.add_scalar("train/loss_step", loss.item(), self.global_step)
+            pbar.set_postfix(loss=f"{meter.value:.4f}")
+
+        if self.tb is not None:
+            self.tb.add_scalar("train/loss_epoch", meter.value, epoch)
+            self.tb.add_scalar("train/lr", self.optimizer.param_groups[0]["lr"], epoch)
+        return meter.value
+
+    @torch.no_grad()
+    def _validate(self, epoch: int) -> tuple[float, torch.Tensor]:
+        self.model.eval()
+        loss_meter = RunningMean()
+        dice_sum = torch.zeros(len(CHANNEL_NAMES))
+        batches = 0
+        for batch in tqdm(self.val_loader, desc=f"val {epoch}", leave=False):
+            image = batch["image"].to(self.device, non_blocking=True)
+            label = batch["label"].to(self.device, non_blocking=True)
+            with torch.amp.autocast("cuda", enabled=self.use_amp):
+                logits = self.model(image)
+                loss = self.loss_fn(logits, label)
+            loss_meter.update(loss.item(), image.size(0))
+            dice_sum += dice_per_channel(logits.float(), label).cpu()
+            batches += 1
+        dice = dice_sum / max(batches, 1)
+
+        if self.tb is not None:
+            self.tb.add_scalar("val/loss", loss_meter.value, epoch)
+            for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=False):
+                self.tb.add_scalar(f"val/dice_{n}", d, epoch)
+            self.tb.add_scalar("val/dice_mean", float(dice.mean()), epoch)
+        if self.wandb is not None:
+            self.wandb.log(
+                {
+                    "epoch": epoch,
+                    "val/loss": loss_meter.value,
+                    "val/dice_mean": float(dice.mean()),
+                    **{
+                        f"val/dice_{n}": d
+                        for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=False)
+                    },
+                }
+            )
+        return loss_meter.value, dice
+
+    def _save_ckpt(self, name: str, epoch: int, metric: float) -> None:
+        path = self.run_dir / "ckpts" / name
+        torch.save(
+            {
+                "epoch": epoch,
+                "metric": metric,
+                "model": self.model.state_dict(),
+                "optimizer": self.optimizer.state_dict(),
+                "cfg": OmegaConf.to_container(self.cfg, resolve=True),
+            },
+            path,
+        )
+        log.info("saved checkpoint %s (metric=%.4f)", path, metric)

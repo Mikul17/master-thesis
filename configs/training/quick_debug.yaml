@@ -1,0 +1,27 @@
+epochs: 2
+batch_size: 2
+num_workers: 0
+val_every: 1
+amp: false
+augment: true
+
+loss:
+  _target_: src.training.loss.DiceBCELoss
+  weight_dice: 1.0
+  weight_bce: 1.0
+  smooth: 1.0
+
+optimizer:
+  name: adamw
+  lr: 1.0e-3
+  weight_decay: 0.0
+
+scheduler:
+  name: cosine
+  t_max: ${training.epochs}
+  eta_min: 0.0
+
+logging:
+  tb: true
+  wandb: false
+  wandb_project: brats-2d
