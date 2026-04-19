@@ -53,7 +53,7 @@ class Trainer:
         self.use_amp = (
             bool(cfg.training.get("amp", True)) and self.device.type == "cuda"
         )
-        self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
 
         self.run_dir: Path = resolve_run_dir(cfg.run_name)
         (self.run_dir / "ckpts").mkdir(parents=True, exist_ok=True)
@@ -116,7 +116,7 @@ class Trainer:
             label = batch["label"].to(self.device, non_blocking=True)
 
             self.optimizer.zero_grad(set_to_none=True)
-            with torch.cuda.amp.autocast(enabled=self.use_amp):
+            with torch.amp.autocast("cuda", enabled=self.use_amp):
                 logits = self.model(image)
                 loss = self.loss_fn(logits, label)
 
@@ -144,7 +144,7 @@ class Trainer:
         for batch in tqdm(self.val_loader, desc=f"val {epoch}", leave=False):
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
-            with torch.cuda.amp.autocast(enabled=self.use_amp):
+            with torch.amp.autocast("cuda", enabled=self.use_amp):
                 logits = self.model(image)
                 loss = self.loss_fn(logits, label)
             loss_meter.update(loss.item(), image.size(0))

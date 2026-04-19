@@ -61,11 +61,6 @@ class Up(nn.Module):
 
 
 class UNet2D(nn.Module):
-    """Custom 2D UNet for multi-label medical segmentation.
-
-    Outputs raw logits; apply sigmoid downstream or use BCEWithLogitsLoss.
-    """
-
     def __init__(
         self,
         in_channels: int = 4,

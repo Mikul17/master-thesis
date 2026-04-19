@@ -25,7 +25,6 @@ def get_device(preferred: str = "auto") -> torch.device:
 
 
 def resolve_run_dir(run_name: str) -> Path:
-    """Output dir under Hydra's runtime cwd (or cwd if Hydra not active)."""
     from hydra.core.hydra_config import HydraConfig
 
     try:

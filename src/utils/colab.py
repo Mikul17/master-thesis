@@ -9,7 +9,6 @@ from pathlib import Path
 REPO_OWNER = "Mikul17"
 REPO_NAME = "master-thesis"
 REPO_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}.git"
-BRANCH = "feature/unet-model"
 PACKAGES = ["monai", "nibabel", "simpleitk", "einops", "hydra-core", "omegaconf"]
 DRIVE_DATASET_PATH = "MyDrive/datasets/BraTS2023"
 BRATS_DIR_NAME = "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
@@ -61,13 +60,9 @@ def setup(
     if not repo_dir.exists():
         steps.set_postfix_str(f"cloning {REPO_OWNER}/{REPO_NAME}...")
         clone_url = _get_clone_url()
-        subprocess.run(
-            ["git", "clone", "-b", BRANCH, clone_url, str(repo_dir)], check=True
-        )
+        subprocess.run(["git", "clone", clone_url, str(repo_dir)], check=True)
     else:
         steps.set_postfix_str("pulling latest changes...")
-        subprocess.run(["git", "-C", str(repo_dir), "fetch"], check=True)
-        subprocess.run(["git", "-C", str(repo_dir), "checkout", BRANCH], check=True)
         subprocess.run(["git", "-C", str(repo_dir), "pull"], check=True)
     os.chdir(repo_dir)
     steps.update(1)

@@ -12,17 +12,6 @@ from src.data.dataset import Case
 
 
 class AxialTumorSliceDataset(Dataset[dict[str, torch.Tensor]]):
-    """2D axial slice dataset over BraTS cases.
-
-    Builds an index of ``(case_idx, z)`` pairs for every axial slice whose
-    label contains at least one foreground voxel across the multi-channel
-    target. The 3D case is loaded via ``transforms_3d`` (MONAI), producing
-    ``image (4,H,W,D)`` and ``label (3,H,W,D)``; ``__getitem__`` returns the
-    z-th slice as ``image (4,H,W)`` and ``label (3,H,W)``.
-
-    Optional 2D augmentations run on the returned slice (train split only).
-    """
-
     def __init__(
         self,
         cases: list[Case],

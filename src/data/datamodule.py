@@ -11,7 +11,6 @@ from src.data.slice_dataset import AxialTumorSliceDataset
 
 
 def build_loaders(cfg: DictConfig) -> tuple[DataLoader, DataLoader]:
-    """Build train + val DataLoaders of 2D axial tumor slices."""
     cases = list_cases(cfg.data.root)
     if getattr(cfg.data, "limit_cases", None):
         cases = cases[: int(cfg.data.limit_cases)]
