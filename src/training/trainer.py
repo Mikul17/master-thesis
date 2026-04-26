@@ -50,6 +50,7 @@ class Trainer:
 
         self.epochs = int(cfg.training.epochs)
         self.val_every = int(cfg.training.get("val_every", 1))
+        self.save_every = int(cfg.training.get("save_every", 1))
         self.use_amp = (
             bool(cfg.training.get("amp", True)) and self.device.type == "cuda"
         )
@@ -75,9 +76,34 @@ class Trainer:
 
         self.best_metric = -1.0
         self.global_step = 0
+        self.start_epoch = 1
+        if bool(cfg.training.get("resume", True)):
+            self._maybe_resume()
+
+    def _maybe_resume(self) -> None:
+        ckpt_path = self.run_dir / "ckpts" / "last.pt"
+        if not ckpt_path.exists():
+            return
+        ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=False)
+        self.model.load_state_dict(ckpt["model"])
+        if "optimizer" in ckpt:
+            self.optimizer.load_state_dict(ckpt["optimizer"])
+        if "scheduler" in ckpt and self.scheduler is not None and ckpt["scheduler"]:
+            self.scheduler.load_state_dict(ckpt["scheduler"])
+        if "scaler" in ckpt and ckpt["scaler"]:
+            self.scaler.load_state_dict(ckpt["scaler"])
+        self.global_step = int(ckpt.get("global_step", 0))
+        self.best_metric = float(ckpt.get("best_metric", -1.0))
+        self.start_epoch = int(ckpt.get("epoch", 0)) + 1
+        log.info(
+            "resumed from %s at epoch %d (best_metric=%.4f)",
+            ckpt_path,
+            self.start_epoch,
+            self.best_metric,
+        )
 
     def fit(self) -> None:
-        for epoch in range(1, self.epochs + 1):
+        for epoch in range(self.start_epoch, self.epochs + 1):
             train_loss = self._train_epoch(epoch)
             log.info("epoch %d train_loss=%.4f", epoch, train_loss)
 
@@ -101,6 +127,9 @@ class Trainer:
             if self.scheduler is not None:
                 self.scheduler.step()
 
+            if epoch % self.save_every == 0 or epoch == self.epochs:
+                self._save_ckpt("last.pt", epoch, self.best_metric)
+
         self._save_ckpt("last.pt", self.epochs, self.best_metric)
         if self.tb is not None:
             self.tb.close()
@@ -110,7 +139,7 @@ class Trainer:
     def _train_epoch(self, epoch: int) -> float:
         self.model.train()
         meter = RunningMean()
-        pbar = tqdm(self.train_loader, desc=f"train {epoch}", leave=False)
+        pbar = tqdm(self.train_loader, desc=f"train: Epoch {epoch}", leave=False)
         for batch in pbar:
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
@@ -141,7 +170,7 @@ class Trainer:
         loss_meter = RunningMean()
         dice_sum = torch.zeros(len(CHANNEL_NAMES))
         batches = 0
-        for batch in tqdm(self.val_loader, desc=f"val {epoch}", leave=False):
+        for batch in tqdm(self.val_loader, desc=f"val {epoch}", leave=True):
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
             with torch.amp.autocast("cuda", enabled=self.use_amp):
@@ -173,14 +202,22 @@ class Trainer:
 
     def _save_ckpt(self, name: str, epoch: int, metric: float) -> None:
         path = self.run_dir / "ckpts" / name
+        tmp = path.with_suffix(path.suffix + ".tmp")
         torch.save(
             {
                 "epoch": epoch,
                 "metric": metric,
+                "best_metric": self.best_metric,
+                "global_step": self.global_step,
                 "model": self.model.state_dict(),
                 "optimizer": self.optimizer.state_dict(),
+                "scheduler": (
+                    self.scheduler.state_dict() if self.scheduler is not None else None
+                ),
+                "scaler": self.scaler.state_dict() if self.use_amp else None,
                 "cfg": OmegaConf.to_container(self.cfg, resolve=True),
             },
-            path,
+            tmp,
         )
+        tmp.replace(path)
         log.info("saved checkpoint %s (metric=%.4f)", path, metric)
