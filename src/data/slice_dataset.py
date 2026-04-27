@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import hashlib
-import pickle
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 import torch
 from torch.utils.data import Dataset
 from tqdm.auto import tqdm
@@ -16,6 +16,15 @@ Mode = Literal["2d", "3d"]
 
 
 class BratsDataset(Dataset[dict[str, torch.Tensor]]):
+    """Unified BraTS dataset for 2D-slice and 3D-volume training.
+
+    2D mode: builds two flat memmaps per split (images float16, labels uint8)
+    containing only foreground slices, so __getitem__ is a near-zero-cost
+    indexed read into a memmap — no per-item file open or pickle parsing.
+
+    3D mode: caches each case as a per-case .pt file (mmapped on read).
+    """
+
     def __init__(
         self,
         cases: list[Case],
@@ -31,110 +40,144 @@ class BratsDataset(Dataset[dict[str, torch.Tensor]]):
     ) -> None:
         if mode not in ("2d", "3d"):
             raise ValueError(f"mode must be '2d' or '3d', got {mode!r}")
+        if cache_dir is None:
+            raise ValueError("cache_dir is required")
         self.cases = cases
         self.transforms_3d = transforms_3d
         self.mode: Mode = mode
+        self.cache_key = cache_key
         self.augment = augment
         self.aug_flip_prob = aug_flip_prob
         self.aug_intensity_prob = aug_intensity_prob
         self.aug_intensity_scale = aug_intensity_scale
         self.aug_intensity_shift = aug_intensity_shift
-
-        self.cache_dir = Path(cache_dir) if cache_dir is not None else None
-        self.volume_paths: list[Path] | None = None
-        if self.cache_dir is not None:
-            self.volume_paths = self._prepare_volume_cache(cache_key)
+        self.cache_dir = Path(cache_dir)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         if self.mode == "2d":
-            self.index: list[tuple[int, int]] = self._build_slice_index(cache_key)
+            self._build_slice_memmap()
         else:
-            self.index = [(i, -1) for i in range(len(self.cases))]
+            self._build_volume_cache()
 
-    # ---------- caching ----------
+    # ---------- 2D: flat memmap of foreground slices ----------
 
-    def _signature(self) -> str:
-        ids = "|".join(c["case_id"] for c in self.cases)
-        return hashlib.sha1(ids.encode()).hexdigest()[:16]
+    def _slice_paths(self) -> tuple[Path, Path, Path]:
+        base = self.cache_dir / f"slices_{self.cache_key}"
+        return (
+            base.with_suffix(".images.npy"),
+            base.with_suffix(".labels.npy"),
+            base.with_suffix(".meta.json"),
+        )
 
-    def _prepare_volume_cache(self, cache_key: str) -> list[Path]:
-        assert self.cache_dir is not None
+    def _build_slice_memmap(self) -> None:
+        img_path, lab_path, meta_path = self._slice_paths()
+
+        if img_path.exists() and lab_path.exists() and meta_path.exists():
+            meta = json.loads(meta_path.read_text())
+            self._open_slice_memmap(meta)
+            return
+
+        # First pass: run transforms on every case, collect foreground slices,
+        # write directly into growing files via concatenation in temp lists.
+        all_images: list[np.ndarray] = []
+        all_labels: list[np.ndarray] = []
+        for case in tqdm(
+            self.cases, desc=f"caching slices [{self.cache_key}]", unit="case"
+        ):
+            sample = self.transforms_3d(
+                {"image": case["image"], "label": case["label"]}
+            )
+            image = (
+                torch.as_tensor(sample["image"]).as_subclass(torch.Tensor).contiguous()
+            )
+            label = (
+                torch.as_tensor(sample["label"]).as_subclass(torch.Tensor).contiguous()
+            )
+            # shapes: image (C_in, H, W, D), label (C_out, H, W, D)
+            any_fg = label.any(dim=0).view(-1, label.shape[-1]).any(dim=0)
+            fg_z = torch.nonzero(any_fg, as_tuple=False).flatten().tolist()
+            if not fg_z:
+                continue
+            # Move D to front, slice, cast
+            img_slices = image.permute(3, 0, 1, 2)[fg_z].to(torch.float16).cpu().numpy()
+            lab_slices = label.permute(3, 0, 1, 2)[fg_z].to(torch.uint8).cpu().numpy()
+            all_images.append(img_slices)
+            all_labels.append(lab_slices)
+
+        if not all_images:
+            raise RuntimeError("no foreground slices found in any case")
+
+        images = np.concatenate(all_images, axis=0)
+        labels = np.concatenate(all_labels, axis=0)
+        meta = {
+            "n": int(images.shape[0]),
+            "image_shape": list(images.shape[1:]),  # (C, H, W)
+            "label_shape": list(labels.shape[1:]),
+            "image_dtype": "float16",
+            "label_dtype": "uint8",
+        }
+
+        img_tmp = img_path.with_suffix(img_path.suffix + ".tmp")
+        lab_tmp = lab_path.with_suffix(lab_path.suffix + ".tmp")
+        np.save(img_tmp, images)
+        np.save(lab_tmp, labels)
+        img_tmp.replace(img_path)
+        lab_tmp.replace(lab_path)
+        meta_path.write_text(json.dumps(meta))
+
+        self._open_slice_memmap(meta)
+
+    def _open_slice_memmap(self, meta: dict) -> None:
+        img_path, lab_path, _ = self._slice_paths()
+        # np.load with mmap_mode='r' returns a memmapped ndarray.
+        self.images = np.load(img_path, mmap_mode="r")
+        self.labels = np.load(lab_path, mmap_mode="r")
+        self.n_slices = int(meta["n"])
+
+    # ---------- 3D: per-case .pt files ----------
+
+    def _build_volume_cache(self) -> None:
         vol_dir = self.cache_dir / "volumes"
         vol_dir.mkdir(parents=True, exist_ok=True)
-
-        paths: list[Path] = []
+        self.volume_paths: list[Path] = []
         missing: list[tuple[int, Path]] = []
         for i, case in enumerate(self.cases):
             p = vol_dir / f"{case['case_id']}.pt"
-            paths.append(p)
+            self.volume_paths.append(p)
             if not p.exists():
                 missing.append((i, p))
 
-        if missing:
-            for i, p in tqdm(
-                missing, desc=f"caching volumes [{cache_key}]", unit="case"
-            ):
-                case = self.cases[i]
-                sample = self.transforms_3d(
-                    {"image": case["image"], "label": case["label"]}
-                )
-                image = (
-                    torch.as_tensor(sample["image"])
-                    .as_subclass(torch.Tensor)
-                    .to(torch.float16)
-                    .contiguous()
-                    .clone()
-                )
-                label = (
-                    torch.as_tensor(sample["label"])
-                    .as_subclass(torch.Tensor)
-                    .to(torch.uint8)
-                    .contiguous()
-                    .clone()
-                )
-                tmp = p.with_suffix(p.suffix + ".tmp")
-                torch.save({"image": image, "label": label}, tmp)
-                tmp.replace(p)
-        return paths
-
-    def _build_slice_index(self, cache_key: str) -> list[tuple[int, int]]:
-        cache_path: Path | None = None
-        if self.cache_dir is not None:
-            cache_path = (
-                self.cache_dir / f"slice_index_{cache_key}_{self._signature()}.pkl"
-            )
-            if cache_path.exists():
-                with cache_path.open("rb") as f:
-                    return pickle.load(f)
-
-        index: list[tuple[int, int]] = []
-        for i in tqdm(
-            range(len(self.cases)), desc=f"indexing slices [{cache_key}]", unit="case"
+        for i, p in tqdm(
+            missing, desc=f"caching volumes [{self.cache_key}]", unit="case"
         ):
-            _, label = self._load_volume(i)
-            # label shape (C, H, W, D) — any foreground across channels
-            any_fg = label.any(dim=0).view(-1, label.shape[-1]).any(dim=0)
-            for z in torch.nonzero(any_fg, as_tuple=False).flatten().tolist():
-                index.append((i, int(z)))
-
-        if cache_path is not None:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            with cache_path.open("wb") as f:
-                pickle.dump(index, f)
-        return index
+            case = self.cases[i]
+            sample = self.transforms_3d(
+                {"image": case["image"], "label": case["label"]}
+            )
+            image = (
+                torch.as_tensor(sample["image"])
+                .as_subclass(torch.Tensor)
+                .to(torch.float16)
+                .contiguous()
+                .clone()
+            )
+            label = (
+                torch.as_tensor(sample["label"])
+                .as_subclass(torch.Tensor)
+                .to(torch.uint8)
+                .contiguous()
+                .clone()
+            )
+            tmp = p.with_suffix(p.suffix + ".tmp")
+            torch.save({"image": image, "label": label}, tmp)
+            tmp.replace(p)
 
     def _load_volume(self, case_idx: int) -> tuple[torch.Tensor, torch.Tensor]:
-        if self.volume_paths is not None:
-            try:
-                d = torch.load(
-                    self.volume_paths[case_idx], weights_only=True, mmap=True
-                )
-            except (TypeError, RuntimeError):
-                d = torch.load(self.volume_paths[case_idx], weights_only=True)
-            return d["image"], d["label"]
-
-        case = self.cases[case_idx]
-        sample = self.transforms_3d({"image": case["image"], "label": case["label"]})
-        return torch.as_tensor(sample["image"]), torch.as_tensor(sample["label"])
+        try:
+            d = torch.load(self.volume_paths[case_idx], weights_only=True, mmap=True)
+        except (TypeError, RuntimeError):
+            d = torch.load(self.volume_paths[case_idx], weights_only=True)
+        return d["image"], d["label"]
 
     # ---------- augmentation ----------
 
@@ -155,19 +198,19 @@ class BratsDataset(Dataset[dict[str, torch.Tensor]]):
             image = image + shift
         return image, label
 
+    # ---------- Dataset interface ----------
+
     def __len__(self) -> int:
-        return len(self.index)
+        return self.n_slices if self.mode == "2d" else len(self.cases)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
-        case_idx, z = self.index[idx]
-        image, label = self._load_volume(case_idx)
-
         if self.mode == "2d":
-            image = image[..., z].float()
-            label = label[..., z].float()
+            image = torch.from_numpy(np.array(self.images[idx])).float()
+            label = torch.from_numpy(np.array(self.labels[idx])).float()
         else:
-            image = image.float()
-            label = label.float()
+            img_t, lab_t = self._load_volume(idx)
+            image = img_t.float()
+            label = lab_t.float()
 
         if self.augment:
             image, label = self._augment(image, label)
