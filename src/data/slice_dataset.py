@@ -119,8 +119,10 @@ class BratsDataset(Dataset[dict[str, torch.Tensor]]):
 
         img_tmp = img_path.with_suffix(img_path.suffix + ".tmp")
         lab_tmp = lab_path.with_suffix(lab_path.suffix + ".tmp")
-        np.save(img_tmp, images)
-        np.save(lab_tmp, labels)
+        with open(img_tmp, "wb") as f:
+            np.save(f, images)
+        with open(lab_tmp, "wb") as f:
+            np.save(f, labels)
         img_tmp.replace(img_path)
         lab_tmp.replace(lab_path)
         meta_path.write_text(json.dumps(meta))
