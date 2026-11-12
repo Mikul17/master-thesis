@@ -9,7 +9,7 @@ from hydra.errors import HydraException
 from omegaconf.errors import OmegaConfBaseException
 
 from src.data.cases import patient_id
-from src.data.datamodule import load_data_split
+from src.data.data_loader import load_data_split
 
 
 def main() -> int:

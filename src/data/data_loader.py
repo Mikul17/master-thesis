@@ -5,9 +5,11 @@ from pathlib import Path
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
 
+from data.model.dataset import BratsDataset
+from data.model.dataset_2d import BratsDataset2D
+from data.model.dataset_3d import BratsDataset3D
 from src.data.cases import list_cases
 from src.data.consts import Case, CaseSplit
-from src.data.dataset import BratsDataset
 from src.data.monai_transforms import get_val_transforms
 from src.data.split_manifest import load_or_create_split
 
@@ -39,18 +41,31 @@ def load_data_split(cfg: DictConfig) -> CaseSplit:
 def _build_loader(cfg: DictConfig, cases: list[Case], subset: str) -> DataLoader:
     cache_dir = Path(cfg.data.cache_dir) if cfg.data.get("cache_dir") else None
     is_train = subset == "train"
-    mode = cfg.get("mode", "2d")
+    augment = is_train and cfg.training.augment
+    mode = cfg.data.get("mode", "2d")
+    transforms_3d = get_val_transforms()
 
-    dataset = BratsDataset(
-        cases,
-        transforms_3d=get_val_transforms(),
-        mode=mode,
-        cache_dir=cache_dir,
-        cache_key=subset,
-        augment=is_train and cfg.training.augment,
-        empty_frac=float(cfg.data.get("empty_frac", 0.0)),
-        sampling_seed=int(cfg.seed),
-    )
+    dataset: BratsDataset
+    if mode == "2d":
+        dataset = BratsDataset2D(
+            cases,
+            transforms_3d=transforms_3d,
+            cache_dir=cache_dir,
+            cache_key=subset,
+            augment=augment,
+            empty_frac=float(cfg.data.get("empty_frac", 0.0)),
+            sampling_seed=int(cfg.seed),
+        )
+    elif mode == "3d":
+        dataset = BratsDataset3D(
+            cases,
+            transforms_3d=transforms_3d,
+            cache_dir=cache_dir,
+            cache_key=subset,
+            augment=augment,
+        )
+    else:
+        raise ValueError(f"mode must be '2d' or '3d', got {mode!r}")
 
     num_workers = int(cfg.training.num_workers)
 

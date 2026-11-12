@@ -3,7 +3,7 @@ from __future__ import annotations
 import hydra
 from omegaconf import DictConfig
 
-from src.data.datamodule import build_loaders, build_test_loader, load_data_split
+from src.data.data_loader import build_loaders, build_test_loader, load_data_split
 from src.training.optimizer import build_optimizer
 from src.training.scheduler import build_scheduler
 from src.training.trainer import Trainer

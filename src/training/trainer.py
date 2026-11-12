@@ -9,7 +9,8 @@ from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from src.data.dataset import BratsDataset
+from data.model.dataset import BratsDataset
+from data.model.dataset_2d import BratsDataset2D
 from src.data.labels import CHANNEL_NAMES, LABEL_SCHEMA
 from src.training.utils import RunningMean, get_device, resolve_run_dir
 
@@ -47,7 +48,11 @@ class Trainer:
             name: loader.dataset for name, loader in zip(("train", "val"), loaders, strict=True) if isinstance(loader.dataset, BratsDataset)
         }
         self.data_split = {name: [case["case_id"] for case in dataset.cases] for name, dataset in datasets.items()}
-        self.slice_sampling = {name: (dataset.empty_frac, dataset.sampling_seed) for name, dataset in datasets.items() if dataset.empty_frac}
+        self.slice_sampling = {
+            name: (dataset.empty_frac, dataset.sampling_seed)
+            for name, dataset in datasets.items()
+            if isinstance(dataset, BratsDataset2D) and dataset.empty_frac
+        }
         self.loss_fn = loss_fn
         self.optimizer = optimizer
         self.scheduler = scheduler
