@@ -36,6 +36,7 @@ dependencies:
       - wandb
       - hydra-core
       - omegaconf
+      - filelock
       - pyyaml
       # --- Utilities ---
       - tqdm

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from monai.transforms import (
     Compose,
-    ConvertToMultiChannelBasedOnBratsClassesd,
     EnsureChannelFirstd,
     EnsureTyped,
+    Lambdad,
     LoadImaged,
     NormalizeIntensityd,
     RandCropByPosNegLabeld,
@@ -12,6 +12,8 @@ from monai.transforms import (
     RandScaleIntensityd,
     RandShiftIntensityd,
 )
+
+from src.data.labels import to_brats_regions
 
 
 def get_val_transforms() -> Compose:
@@ -29,7 +31,7 @@ def get_val_transforms() -> Compose:
             LoadImaged(keys=["image", "label"]),
             EnsureChannelFirstd(keys=["image", "label"]),
             NormalizeIntensityd(keys=["image"], nonzero=True, channel_wise=True),
-            ConvertToMultiChannelBasedOnBratsClassesd(keys=["label"]),
+            Lambdad(keys=["label"], func=to_brats_regions),
             EnsureTyped(keys=["image", "label"]),
         ]
     )
@@ -49,7 +51,7 @@ def get_train_transforms(
             LoadImaged(keys=["image", "label"]),
             EnsureChannelFirstd(keys=["image", "label"]),
             NormalizeIntensityd(keys=["image"], nonzero=True, channel_wise=True),
-            ConvertToMultiChannelBasedOnBratsClassesd(keys=["label"]),
+            Lambdad(keys=["label"], func=to_brats_regions),
             # --- stochastic augmentation ---
             RandCropByPosNegLabeld(
                 keys=["image", "label"],

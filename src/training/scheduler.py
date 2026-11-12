@@ -4,9 +4,7 @@ import torch
 from omegaconf import DictConfig
 
 
-def build_scheduler(
-    optimizer: torch.optim.Optimizer, cfg: DictConfig
-) -> torch.optim.lr_scheduler.LRScheduler | None:
+def build_scheduler(optimizer: torch.optim.Optimizer, cfg: DictConfig) -> torch.optim.lr_scheduler.LRScheduler | None:
     name = cfg.get("name", "cosine").lower()
     if name in {"none", "off"}:
         return None

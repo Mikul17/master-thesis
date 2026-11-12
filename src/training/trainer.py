@@ -9,25 +9,24 @@ from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
+from src.data.dataset import BratsDataset
+from src.data.labels import CHANNEL_NAMES, LABEL_SCHEMA
 from src.training.utils import RunningMean, get_device, resolve_run_dir
 
 log = logging.getLogger(__name__)
-
-CHANNEL_NAMES = ("WT", "TC", "ET")
 
 
 def dice_per_channel(
     logits: torch.Tensor,
     target: torch.Tensor,
     threshold: float = 0.5,
-    smooth: float = 1.0,
 ) -> torch.Tensor:
-    """Per-channel Dice on thresholded sigmoid. Returns tensor of shape (C,)."""
+    """Per-channel Dice, with NaN when both the target and prediction are empty."""
     pred = (torch.sigmoid(logits) > threshold).float()
     dims = (0,) + tuple(range(2, pred.ndim))  # reduce over batch + spatial
     intersection = (pred * target).sum(dim=dims)
     cardinality = pred.sum(dim=dims) + target.sum(dim=dims)
-    return (2.0 * intersection + smooth) / (cardinality + smooth)
+    return 2.0 * intersection / cardinality
 
 
 class Trainer:
@@ -44,6 +43,11 @@ class Trainer:
         self.device = get_device(cfg.get("device", "auto"))
         self.model = model.to(self.device)
         self.train_loader, self.val_loader = loaders
+        datasets = {
+            name: loader.dataset for name, loader in zip(("train", "val"), loaders, strict=True) if isinstance(loader.dataset, BratsDataset)
+        }
+        self.data_split = {name: [case["case_id"] for case in dataset.cases] for name, dataset in datasets.items()}
+        self.slice_sampling = {name: (dataset.empty_frac, dataset.sampling_seed) for name, dataset in datasets.items() if dataset.empty_frac}
         self.loss_fn = loss_fn
         self.optimizer = optimizer
         self.scheduler = scheduler
@@ -51,9 +55,7 @@ class Trainer:
         self.epochs = int(cfg.training.epochs)
         self.val_every = int(cfg.training.get("val_every", 1))
         self.save_every = int(cfg.training.get("save_every", 1))
-        self.use_amp = (
-            bool(cfg.training.get("amp", True)) and self.device.type == "cuda"
-        )
+        self.use_amp = bool(cfg.training.get("amp", True)) and self.device.type == "cuda"
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
 
         self.run_dir: Path = resolve_run_dir(cfg.run_name)
@@ -85,6 +87,14 @@ class Trainer:
         if not ckpt_path.exists():
             return
         ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=False)
+        if ckpt.get("label_schema") != LABEL_SCHEMA:
+            raise ValueError(f"Checkpoint {ckpt_path} has an incompatible BraTS label schema. " "Start training in a fresh output directory.")
+        if ckpt.get("data_split", {}) != self.data_split:
+            raise ValueError(f"Checkpoint {ckpt_path} has a different BraTS data split. " "Start training in a fresh output directory.")
+        if ckpt.get("slice_sampling", {}) != self.slice_sampling:
+            raise ValueError(
+                f"Checkpoint {ckpt_path} has different empty-slice sampling settings. " "Start training in a fresh output directory."
+            )
         self.model.load_state_dict(ckpt["model"])
         if "optimizer" in ckpt:
             self.optimizer.load_state_dict(ckpt["optimizer"])
@@ -109,16 +119,13 @@ class Trainer:
 
             if epoch % self.val_every == 0:
                 val_loss, dice = self._validate(epoch)
-                mean_dice = float(dice.mean())
+                mean_dice = float(dice.nanmean())
                 log.info(
                     "epoch %d val_loss=%.4f dice_mean=%.4f (%s)",
                     epoch,
                     val_loss,
                     mean_dice,
-                    ", ".join(
-                        f"{n}={d:.3f}"
-                        for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=False)
-                    ),
+                    ", ".join(f"{n}={d:.3f}" for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=True)),
                 )
                 if mean_dice > self.best_metric:
                     self.best_metric = mean_dice
@@ -164,41 +171,75 @@ class Trainer:
             self.tb.add_scalar("train/lr", self.optimizer.param_groups[0]["lr"], epoch)
         return meter.value
 
+    def test(self, test_loader: DataLoader) -> None:
+        checkpoint_path = self.run_dir / "ckpts" / "best.pt"
+        if self.best_metric >= 0 and checkpoint_path.is_file():
+            checkpoint = torch.load(checkpoint_path, map_location=self.device, weights_only=True)
+            self.model.load_state_dict(checkpoint["model"])
+            log.info(
+                "testing the best validation checkpoint from epoch %d",
+                checkpoint["epoch"],
+            )
+        else:
+            log.info("testing the final model weights")
+
+        loss, dice, empty_masks, empty_false_positives = self._evaluate(test_loader, "test")
+        false_positive_rate = empty_false_positives / empty_masks if empty_masks else float("nan")
+        log.info(
+            "test_loss=%.4f test_dice_mean=%.4f (%s) " "empty_masks=%d empty_mask_false_positives=%d empty_mask_fp_rate=%.4f",
+            loss,
+            float(dice.nanmean()),
+            ", ".join(f"{n}={d:.3f}" for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=True)),
+            empty_masks,
+            empty_false_positives,
+            false_positive_rate,
+        )
+
     @torch.no_grad()
-    def _validate(self, epoch: int) -> tuple[float, torch.Tensor]:
+    def _evaluate(self, loader: DataLoader, description: str) -> tuple[float, torch.Tensor, int, int]:
         self.model.eval()
         loss_meter = RunningMean()
         dice_sum = torch.zeros(len(CHANNEL_NAMES))
-        batches = 0
-        for batch in tqdm(self.val_loader, desc=f"val {epoch}", leave=True):
+        dice_counts = torch.zeros(len(CHANNEL_NAMES), dtype=torch.int64)
+        empty_counts = torch.zeros(2, dtype=torch.int64, device=self.device)
+        for batch in tqdm(loader, desc=description, leave=True):
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
             with torch.amp.autocast("cuda", enabled=self.use_amp):
                 logits = self.model(image)
                 loss = self.loss_fn(logits, label)
             loss_meter.update(loss.item(), image.size(0))
-            dice_sum += dice_per_channel(logits.float(), label).cpu()
-            batches += 1
-        dice = dice_sum / max(batches, 1)
+            logits = logits.float()
+            batch_dice = dice_per_channel(logits, label).cpu()
+            dice_sum += batch_dice.nan_to_num(nan=0.0)
+            dice_counts += ~batch_dice.isnan()
+            empty_masks = ~label.flatten(1).any(dim=1)
+            has_prediction = logits.flatten(1).amax(dim=1).sigmoid() > 0.5
+            empty_counts[0] += empty_masks.sum()
+            empty_counts[1] += (empty_masks & has_prediction).sum()
+        dice = dice_sum / dice_counts
+        empty_masks_count, empty_false_positives = empty_counts.tolist()
+        return loss_meter.value, dice, empty_masks_count, empty_false_positives
+
+    def _validate(self, epoch: int) -> tuple[float, torch.Tensor]:
+        loss, dice, _, _ = self._evaluate(self.val_loader, f"val {epoch}")
+        mean_dice = float(dice.nanmean())
 
         if self.tb is not None:
-            self.tb.add_scalar("val/loss", loss_meter.value, epoch)
-            for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=False):
+            self.tb.add_scalar("val/loss", loss, epoch)
+            for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=True):
                 self.tb.add_scalar(f"val/dice_{n}", d, epoch)
-            self.tb.add_scalar("val/dice_mean", float(dice.mean()), epoch)
+            self.tb.add_scalar("val/dice_mean", mean_dice, epoch)
         if self.wandb is not None:
             self.wandb.log(
                 {
                     "epoch": epoch,
-                    "val/loss": loss_meter.value,
-                    "val/dice_mean": float(dice.mean()),
-                    **{
-                        f"val/dice_{n}": d
-                        for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=False)
-                    },
+                    "val/loss": loss,
+                    "val/dice_mean": mean_dice,
+                    **{f"val/dice_{n}": d for n, d in zip(CHANNEL_NAMES, dice.tolist(), strict=True)},
                 }
             )
-        return loss_meter.value, dice
+        return loss, dice
 
     def _save_ckpt(self, name: str, epoch: int, metric: float) -> None:
         path = self.run_dir / "ckpts" / name
@@ -209,11 +250,12 @@ class Trainer:
                 "metric": metric,
                 "best_metric": self.best_metric,
                 "global_step": self.global_step,
+                "label_schema": LABEL_SCHEMA,
+                "data_split": self.data_split,
+                "slice_sampling": self.slice_sampling,
                 "model": self.model.state_dict(),
                 "optimizer": self.optimizer.state_dict(),
-                "scheduler": (
-                    self.scheduler.state_dict() if self.scheduler is not None else None
-                ),
+                "scheduler": (self.scheduler.state_dict() if self.scheduler is not None else None),
                 "scaler": self.scaler.state_dict() if self.use_amp else None,
                 "cfg": OmegaConf.to_container(self.cfg, resolve=True),
             },

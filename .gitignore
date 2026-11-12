@@ -7,6 +7,8 @@ data/
 experiments/
 wandb/
 outputs/
+configs/splits/*.lock
+configs/splits/*-limit-*.json
 results/figures/*
 results/tables/*
 !results/figures/.gitkeep

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import tarfile
@@ -14,6 +15,8 @@ DRIVE_DATASET_PATH = "MyDrive/datasets/BraTS2023"
 BRATS_DIR_NAME = "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
 # ------------------------------------------------
 
+logger = logging.Logger(__name__)
+
 
 def _get_clone_url() -> str:
     token: str | None = None
@@ -23,22 +26,18 @@ def _get_clone_url() -> str:
 
         token = userdata.get("GITHUB_TOKEN")
     except (ImportError, userdata.SecretNotFoundError):  # type: ignore[union-attr]
+        logger.error("Could not find valid github token to fetch repository")
         pass
 
     if token is None:
         token = os.environ.get("GITHUB_TOKEN")
+        logger.info("Fetching github token from colab secrets")
 
     if token:
+        logger.info("Found valid github token proceeding to fetch repository")
         return f"https://{token}@github.com/{REPO_OWNER}/{REPO_NAME}.git"
 
-    print(
-        "WARNING: No GITHUB_TOKEN found — clone will fail for private repos.\n"
-        "Add it as a Colab Secret:\n"
-        "  1. GitHub > Settings > Developer settings > Personal access tokens > Fine-grained tokens\n"
-        "  2. Generate token with 'Contents: Read' permission for this repo\n"
-        "  3. Colab > left sidebar > Secrets (key icon) > add GITHUB_TOKEN = <your token>\n"
-        "  4. Toggle 'Notebook access' ON\n"
-    )
+    logger.error("Could not find valid github token to fetch repository")
     return REPO_URL
 
 
@@ -81,13 +80,11 @@ def setup(
         raw_dir = drive_data / BRATS_DIR_NAME
 
         if tar_files and not local_data.exists():
-            # Tar archives from dataset_archive.py — extract to local disk (faster than Drive I/O)
-            steps.set_postfix_str(
-                f"extracting {len(tar_files)} archives to local disk..."
-            )
+            # Tar archives from dataset_archive.py — extract to local disk to speed up slow Google Drive I/O
+            steps.set_postfix_str(f"extracting {len(tar_files)} archives to local disk...")
             _extract_tar_archives(tar_files, local_data.parent)
         elif raw_dir.exists() and not local_data.exists():
-            # Raw folder on Drive — symlink
+            # Raw folder on Drive
             local_data.symlink_to(raw_dir)
         elif not raw_dir.exists() and not tar_files and not local_data.exists():
             # Dataset placed directly in BraTS2023/ folder
@@ -100,20 +97,12 @@ def setup(
             steps.set_postfix_str("WARNING: could not set up dataset!")
     else:
         steps.set_postfix_str("WARNING: dataset not found on Drive!")
-        print(
-            f"\nDataset not found at {drive_data}\n"
-            "Upload tar archives (from scripts/dataset_archive.py) or raw data to:\n"
-            f"  Google Drive > {DRIVE_DATASET_PATH}/"
-        )
     steps.update(1)
 
 
 def _extract_tar_archives(tar_files: list[Path], extract_to: Path) -> None:
-    """Extract batch tar archives with tqdm progress."""
     from tqdm.auto import tqdm
 
-    for tar_path in tqdm(
-        tar_files, desc="  Extracting archives", unit="archive", leave=False
-    ):
+    for tar_path in tqdm(tar_files, desc="  Extracting archives", unit="archive", leave=False):
         with tarfile.open(tar_path, "r") as tar:
             tar.extractall(path=str(extract_to))  # noqa: S202

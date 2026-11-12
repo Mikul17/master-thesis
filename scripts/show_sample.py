@@ -9,9 +9,7 @@ from matplotlib.animation import FuncAnimation, PillowWriter
 from numpy.typing import NDArray
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_ROOT = (
-    PROJECT_ROOT / "data" / "raw" / "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
-)
+DATA_ROOT = PROJECT_ROOT / "data" / "raw" / "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
 CASE_ID = "BraTS-GLI-00000-000"
 MODALITIES = ["t1n", "t1c", "t2w", "t2f"]
 
@@ -28,9 +26,7 @@ def animate_case(
     fps: int = 10,
 ) -> None:
     depth = volumes["t1c"].shape[2]
-    vminmax = {
-        name: (float(vol.min()), float(vol.max())) for name, vol in volumes.items()
-    }
+    vminmax = {name: (float(vol.min()), float(vol.max())) for name, vol in volumes.items()}
 
     fig, axes = plt.subplots(1, 5, figsize=(12, 3), dpi=72)
     images = []
@@ -66,9 +62,7 @@ def animate_case(
     axes[4].set_title("T1C + segmentation\n(1=NCR, 2=ED, 3=ET)")
     axes[4].axis("off")
 
-    suptitle = fig.suptitle(
-        f"BraTS 2023 sample: {case_id} (slice z=0/{depth - 1})", fontsize=13
-    )
+    suptitle = fig.suptitle(f"BraTS 2023 sample: {case_id} (slice z=0/{depth - 1})", fontsize=13)
     fig.tight_layout()
 
     def update(z: int) -> list:
@@ -87,9 +81,7 @@ def animate_case(
     print(f"Saved gif: {out_path}")
 
 
-def save_sample_slice(
-    volumes: dict[str, NDArray[np.float32]], seg: NDArray[np.float32], case_id: str
-) -> None:
+def save_sample_slice(volumes: dict[str, NDArray[np.float32]], seg: NDArray[np.float32], case_id: str) -> None:
     modality = MODALITIES[0]
     z = volumes[modality].shape[2] // 2
 
@@ -123,9 +115,7 @@ def save_sample_slice(
     print(f"Saved figure: {out_path}")
 
 
-def save_subregions_grid(
-    volumes: dict[str, NDArray[np.float32]], seg: NDArray[np.float32]
-) -> None:
+def save_subregions_grid(volumes: dict[str, NDArray[np.float32]], seg: NDArray[np.float32]) -> None:
     """Save all four MRI modalities with tumor subregion overlays."""
     z = seg.shape[2] // 2
     seg_slice = np.rot90(seg[:, :, z])
@@ -154,9 +144,7 @@ def main() -> None:
     volumes = {m: load_volume(case_dir / f"{CASE_ID}-{m}.nii.gz") for m in MODALITIES}
     seg = load_volume(case_dir / f"{CASE_ID}-seg.nii.gz")
 
-    print(
-        f"Volume shape: {volumes['t1c'].shape}, seg labels: {sorted(np.unique(seg).astype(int).tolist())}"
-    )
+    print(f"Volume shape: {volumes['t1c'].shape}, seg labels: {sorted(np.unique(seg).astype(int).tolist())}")
 
     save_sample_slice(volumes, seg, CASE_ID)
     save_subregions_grid(volumes, seg)

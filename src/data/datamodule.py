@@ -5,62 +5,75 @@ from pathlib import Path
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
 
-from src.data.dataset import list_cases, split_cases
+from src.data.cases import list_cases
+from src.data.consts import Case, CaseSplit
+from src.data.dataset import BratsDataset
 from src.data.monai_transforms import get_val_transforms
-from src.data.slice_dataset import BratsDataset
+from src.data.split_manifest import load_or_create_split
 
 
-def build_loaders(cfg: DictConfig) -> tuple[DataLoader, DataLoader]:
+def load_data_split(cfg: DictConfig) -> CaseSplit:
     cases = list_cases(cfg.data.root)
-    if getattr(cfg.data, "limit_cases", None):
-        cases = cases[: int(cfg.data.limit_cases)]
+    seed = int(cfg.seed)
+    val_frac = float(cfg.data.val_frac)
+    test_frac = float(cfg.data.test_frac)
+    split_name = f"brats_2023_gli_{seed}"
 
-    splits = split_cases(
+    if (val_frac, test_frac) != (0.15, 0.15):
+        split_name += f"-val-{val_frac}-test-{test_frac}"
+
+    if cfg.data.get("limit_cases"):
+        limit = int(cfg.data.limit_cases)
+        cases = cases[:limit]
+        split_name += f"-limit-{limit}"
+
+    return load_or_create_split(
         cases,
-        val_frac=cfg.data.val_frac,
-        test_frac=cfg.data.test_frac,
-        seed=cfg.seed,
+        Path("configs/splits") / f"{split_name}.json",
+        val_frac=val_frac,
+        test_frac=test_frac,
+        seed=seed,
     )
 
-    transforms_3d = get_val_transforms()
+
+def _build_loader(cfg: DictConfig, cases: list[Case], subset: str) -> DataLoader:
     cache_dir = Path(cfg.data.cache_dir) if cfg.data.get("cache_dir") else None
-    mode = str(cfg.data.get("mode", "2d"))
+    is_train = subset == "train"
+    mode = cfg.get("mode", "2d")
 
-    train_ds = BratsDataset(
-        splits.train,
-        transforms_3d=transforms_3d,
+    dataset = BratsDataset(
+        cases,
+        transforms_3d=get_val_transforms(),
         mode=mode,
         cache_dir=cache_dir,
-        cache_key="train",
-        augment=cfg.training.augment,
-    )
-    val_ds = BratsDataset(
-        splits.val,
-        transforms_3d=transforms_3d,
-        mode=mode,
-        cache_dir=cache_dir,
-        cache_key="val",
-        augment=False,
+        cache_key=subset,
+        augment=is_train and cfg.training.augment,
+        empty_frac=float(cfg.data.get("empty_frac", 0.0)),
+        sampling_seed=int(cfg.seed),
     )
 
     num_workers = int(cfg.training.num_workers)
-    persistent = num_workers > 0
 
-    train_loader = DataLoader(
-        train_ds,
+    return DataLoader(
+        dataset,
         batch_size=cfg.training.batch_size,
-        shuffle=True,
+        shuffle=is_train,
         num_workers=num_workers,
         pin_memory=True,
-        drop_last=True,
-        persistent_workers=persistent,
+        drop_last=is_train,
+        persistent_workers=num_workers > 0,
     )
-    val_loader = DataLoader(
-        val_ds,
-        batch_size=cfg.training.batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=True,
-        persistent_workers=persistent,
+
+
+def build_loaders(cfg: DictConfig, splits: CaseSplit | None = None) -> tuple[DataLoader, DataLoader]:
+    if splits is None:
+        splits = load_data_split(cfg)
+
+    return (
+        _build_loader(cfg, splits.train, "train"),
+        _build_loader(cfg, splits.val, "val"),
     )
-    return train_loader, val_loader
+
+
+def build_test_loader(cfg: DictConfig, splits: CaseSplit) -> DataLoader:
+    return _build_loader(cfg, splits.test, "test")

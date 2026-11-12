@@ -7,9 +7,7 @@ from pathlib import Path
 from tqdm.auto import tqdm
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-PACK_INPUT_DIR = (
-    PROJECT_ROOT / "data" / "raw" / "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
-)
+PACK_INPUT_DIR = PROJECT_ROOT / "data" / "raw" / "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
 PACK_OUTPUT_DIR = PROJECT_ROOT / "data" / "drive_upload"
 UNPACK_INPUT_DIR = PROJECT_ROOT / "data" / "compressed"
 UNPACK_OUTPUT_DIR = PROJECT_ROOT / "data" / "raw"
@@ -17,16 +15,10 @@ BATCH_SIZE = 200
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Pack or unpack BraTS dataset archives"
-    )
+    parser = argparse.ArgumentParser(description="Pack or unpack BraTS dataset archives")
     mode_group = parser.add_mutually_exclusive_group(required=True)
-    mode_group.add_argument(
-        "--pack", action="store_true", help="Pack case directories into tar archives"
-    )
-    mode_group.add_argument(
-        "--unpack", action="store_true", help="Unpack tar archives into a directory"
-    )
+    mode_group.add_argument("--pack", action="store_true", help="Pack case directories into tar archives")
+    mode_group.add_argument("--unpack", action="store_true", help="Unpack tar archives into a directory")
     parser.add_argument(
         "--input",
         dest="input_path",
@@ -52,20 +44,12 @@ def get_case_dirs(input_dir: Path) -> list[Path]:
 
 
 def get_tar_files(input_dir: Path) -> list[Path]:
-    return sorted(
-        path
-        for path in input_dir.iterdir()
-        if path.is_file() and path.name.endswith(".tar")
-    )
+    return sorted(path for path in input_dir.iterdir() if path.is_file() and path.name.endswith(".tar"))
 
 
-def create_archive(
-    archive_path: Path, case_dirs: list[Path], root_dir_name: str
-) -> None:
+def create_archive(archive_path: Path, case_dirs: list[Path], root_dir_name: str) -> None:
     with tarfile.open(archive_path, "w") as tar:
-        for case_dir in tqdm(
-            case_dirs, desc=archive_path.stem, unit="case", leave=False
-        ):
+        for case_dir in tqdm(case_dirs, desc=archive_path.stem, unit="case", leave=False):
             arcname = f"{root_dir_name}/{case_dir.name}"
             tar.add(str(case_dir), arcname=arcname)
 

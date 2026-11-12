@@ -6,9 +6,17 @@ from torch.nn import functional as F
 
 
 class DiceBCELoss(nn.Module):
-    """Combined soft-Dice + BCE-with-logits for multi-label segmentation.
+    """
+    Combined Dice Loss with Binary Cross Entropy
 
-    Dice is computed per-channel then averaged.
+    Let p = sigmoid(logits) and y = target.
+
+    Dice = (2 * sum(p * y) + smooth) / (sum(p) + sum(y) + smooth)
+    BCE = -mean(y * log(p) + (1 - y) * log(1 - p))
+    Loss = weight_bce * BCE + weight_dice * (1 - mean(Dice))
+
+    Each Dice sum runs over the spatial dimensions of one sample and channel.
+    The final Dice mean runs over samples and channels. BCE averages all elements.
     """
 
     def __init__(

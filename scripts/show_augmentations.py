@@ -132,9 +132,7 @@ def save_noise_comparison(
             handlelength=1.1,
             columnspacing=2.5,
         )
-        fig.savefig(
-            OUT_DIR / "szum_gaussowski_porownanie_zoom.png", dpi=300, facecolor="white"
-        )
+        fig.savefig(OUT_DIR / "szum_gaussowski_porownanie_zoom.png", dpi=300, facecolor="white")
         plt.close(fig)
 
 
@@ -144,9 +142,7 @@ def main() -> None:
     mask_path = case_dir / f"{CASE_ID}-seg.nii.gz"
     image_nii = nib.load(image_path)
     mask_nii = nib.load(mask_path)
-    if image_nii.shape != mask_nii.shape or not np.allclose(
-        image_nii.affine, mask_nii.affine
-    ):
+    if image_nii.shape != mask_nii.shape or not np.allclose(image_nii.affine, mask_nii.affine):
         raise ValueError("Image and segmentation geometry do not match.")
     if nib.aff2axcodes(image_nii.affine) != ("L", "P", "S"):
         raise ValueError("This display orientation expects BraTS LPS geometry.")

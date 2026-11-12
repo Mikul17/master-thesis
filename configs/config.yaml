@@ -11,6 +11,7 @@ data:
   root: ./data/raw/ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData
   cache_dir: ./data/cache
   mode: 2d  # "2d" axial slices or "3d" full volumes
+  empty_frac: 0.3  # target share of tumor-free slices in each 2D subset
   val_frac: 0.15
   test_frac: 0.15
   limit_cases: null

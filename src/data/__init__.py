@@ -1,6 +1,7 @@
+from src.data.cases import list_cases, split_cases
+from src.data.consts import Case, CaseSplit
 from src.data.datamodule import build_loaders
-from src.data.dataset import Case, CaseSplit, list_cases, split_cases
-from src.data.slice_dataset import BratsDataset
+from src.data.dataset import BratsDataset
 
 __all__ = [
     "BratsDataset",
