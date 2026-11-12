@@ -93,11 +93,21 @@ def save_sample_slice(
     modality = MODALITIES[0]
     z = volumes[modality].shape[2] // 2
 
+    out_dir = PROJECT_ROOT / "results" / "figures"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     fig, axes = plt.subplots(1, 5, figsize=(18, 4))
     for ax, name in zip(axes[:4], MODALITIES, strict=True):
-        ax.imshow(np.rot90(volumes[name][:, :, z]), cmap="gray")
+        image_slice = np.rot90(volumes[name][:, :, z])
+
+        ax.imshow(image_slice, cmap="gray")
         ax.set_title(name.upper())
         ax.axis("off")
+
+        modality_path = out_dir / f"sample_case_{name}.png"
+        plt.imsave(modality_path, image_slice, cmap="gray")
+        print(f"Saved image: {modality_path}")
+
     axes[4].imshow(np.rot90(volumes[modality][:, :, z]), cmap="gray")
     seg_slice = np.rot90(seg[:, :, z])
     masked = np.ma.masked_where(seg_slice == 0, seg_slice)
@@ -107,9 +117,34 @@ def save_sample_slice(
 
     fig.suptitle(f"BraTS 2023 sample: {case_id} (slice z={z})", fontsize=13)
     fig.tight_layout()
-    out_path = PROJECT_ROOT / "results" / "figures" / "sample_case.png"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "sample_case.png"
     fig.savefig(out_path, dpi=100, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved figure: {out_path}")
+
+
+def save_subregions_grid(
+    volumes: dict[str, NDArray[np.float32]], seg: NDArray[np.float32]
+) -> None:
+    """Save all four MRI modalities with tumor subregion overlays."""
+    z = seg.shape[2] // 2
+    seg_slice = np.rot90(seg[:, :, z])
+    masked = np.ma.masked_where(seg_slice == 0, seg_slice)
+
+    fig, axes = plt.subplots(2, 2, figsize=(8, 8), layout="constrained")
+    for ax, name in zip(axes.flat, MODALITIES, strict=True):
+        ax.imshow(np.rot90(volumes[name][:, :, z]), cmap="gray")
+        ax.imshow(masked, cmap="jet", alpha=0.5, vmin=1, vmax=3)
+        ax.set_title(name.upper())
+        ax.axis("off")
+
+    fig.suptitle(
+        "Podregiony guza mózgu na obrazach rezonansu magnetycznego w różnych sekwencjach",
+        fontsize=12,
+    )
+    out_path = PROJECT_ROOT / "results" / "figures" / "sample_case_subregions.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=900, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved figure: {out_path}")
 
@@ -124,6 +159,7 @@ def main() -> None:
     )
 
     save_sample_slice(volumes, seg, CASE_ID)
+    save_subregions_grid(volumes, seg)
 
     gif_path = PROJECT_ROOT / "results" / "figures" / "sample_case.gif"
     animate_case(volumes, seg, CASE_ID, gif_path)
