@@ -12,6 +12,7 @@ from tqdm import tqdm
 from src.data.labels import CHANNEL_NAMES, LABEL_SCHEMA
 from src.data.model.dataset import BratsDataset
 from src.data.model.dataset_2d import BratsDataset2D
+from src.training.loss import primary_logits, supervised_loss
 from src.training.utils import RunningMean, get_device, resolve_run_dir
 
 log = logging.getLogger(__name__)
@@ -158,8 +159,8 @@ class Trainer:
 
             self.optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast("cuda", enabled=self.use_amp):
-                logits = self.model(image)
-                loss = self.loss_fn(logits, label)
+                outputs = self.model(image)
+                loss = supervised_loss(self.loss_fn, outputs, label)
 
             self.scaler.scale(loss).backward()
             self.scaler.step(self.optimizer)
@@ -211,7 +212,7 @@ class Trainer:
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
             with torch.amp.autocast("cuda", enabled=self.use_amp):
-                logits = self.model(image)
+                logits = primary_logits(self.model(image))
                 loss = self.loss_fn(logits, label)
             loss_meter.update(loss.item(), image.size(0))
             logits = logits.float()
