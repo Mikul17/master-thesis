@@ -7,6 +7,14 @@ seed: 42
 run_name: unet2d_default
 device: auto
 
+reporting:
+  root: ./results/runs
+  timezone: Europe/Warsaw
+  max_images: 4
+  sample_image_channel: 1  # t1c, see src/data/consts.py
+  publish_pr: true
+  github_base: main
+
 data:
   root: ./data/raw/ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData
   cache_dir: ./data/cache
