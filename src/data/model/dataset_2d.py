@@ -11,8 +11,8 @@ import torch
 from numpy.typing import NDArray
 from tqdm.auto import tqdm
 
-from data.model.dataset import BratsDataset
 from src.data.consts import Case, DataMode
+from src.data.model.dataset import BratsDataset
 
 
 class BratsDataset2D(BratsDataset):

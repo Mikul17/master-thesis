@@ -1,6 +1,7 @@
 import torch
-from models.layers.double_conv_layer import DoubleConv
 from torch import nn
+
+from src.models.layers.double_conv_layer import DoubleConv
 
 
 class DownLayers(nn.Module):

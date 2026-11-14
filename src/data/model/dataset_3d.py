@@ -6,8 +6,8 @@ from typing import ClassVar
 import torch
 from tqdm.auto import tqdm
 
-from data.model.dataset import BratsDataset
 from src.data.consts import DataMode
+from src.data.model.dataset import BratsDataset
 
 
 class BratsDataset3D(BratsDataset):

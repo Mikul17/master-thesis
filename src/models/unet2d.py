@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import torch
-from models.layers.double_conv_layer import DoubleConv
-from models.layers.unet_down_layer import DownLayers
-from models.layers.unet_up_layer import UpLayers
 from torch import nn
+
+from src.models.layers.double_conv_layer import DoubleConv
+from src.models.layers.unet_down_layer import DownLayers
+from src.models.layers.unet_up_layer import UpLayers
 
 
 class UNet2D(nn.Module):
