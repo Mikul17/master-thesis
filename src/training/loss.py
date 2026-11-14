@@ -5,6 +5,33 @@ from torch import nn
 from torch.nn import functional as F
 
 
+def primary_logits(outputs: torch.Tensor | tuple[torch.Tensor, ...] | list[torch.Tensor]) -> torch.Tensor:
+    if isinstance(outputs, torch.Tensor):
+        return outputs
+
+    if not outputs:
+        raise ValueError("model outputs must not be empty")
+
+    return outputs[0]
+
+
+def supervised_loss(
+    loss_fn: nn.Module,
+    outputs: torch.Tensor | tuple[torch.Tensor, ...] | list[torch.Tensor],
+    target: torch.Tensor,
+) -> torch.Tensor:
+    if isinstance(outputs, torch.Tensor):
+        return loss_fn(outputs, target)
+
+    if not outputs:
+        raise ValueError("model outputs must not be empty")
+
+    if any(output.shape != target.shape for output in outputs):
+        raise ValueError("all deep-supervision outputs must match the target shape")
+
+    return torch.stack([loss_fn(output, target) for output in outputs]).mean()
+
+
 class DiceBCELoss(nn.Module):
     """
     Combined Dice Loss with Binary Cross Entropy
