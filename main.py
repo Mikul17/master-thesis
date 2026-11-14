@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import os
+
 import hydra
 from omegaconf import DictConfig
 
@@ -20,8 +23,20 @@ def main(cfg: DictConfig) -> None:
     optimizer = build_optimizer(model, cfg.training.optimizer)
     scheduler = build_scheduler(optimizer, cfg.training.scheduler)
     trainer = Trainer(model, loaders, loss_fn, optimizer, scheduler, cfg)
-    trainer.fit()
-    trainer.test(build_test_loader(cfg, splits))
+    try:
+        trainer.fit()
+        trainer.test(build_test_loader(cfg, splits))
+    finally:
+        trainer.close()
+    if "COLAB_RELEASE_TAG" in os.environ and cfg.get("reporting", {}).get("publish_pr", True):
+        from src.utils.colab import publish_results
+
+        try:
+            publish_results(trainer.results.directory, base=str(cfg.get("reporting", {}).get("github_base", "main")))
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                "Training/test completed, but result publication failed: %s. Results remain saved locally/Drive.", error
+            )
 
 
 if __name__ == "__main__":

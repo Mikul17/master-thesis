@@ -13,6 +13,7 @@ from src.data.labels import CHANNEL_NAMES, LABEL_SCHEMA
 from src.data.model.dataset import BratsDataset
 from src.data.model.dataset_2d import BratsDataset2D
 from src.training.loss import primary_logits, supervised_loss
+from src.training.results import ResultsWriter
 from src.training.utils import RunningMean, get_device, resolve_run_dir
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,10 @@ class Trainer:
 
         self.run_dir: Path = resolve_run_dir(cfg.run_name)
         (self.run_dir / "ckpts").mkdir(parents=True, exist_ok=True)
+        target = str(cfg.get("model", {}).get("_target_", type(model).__name__))
+        model_name = target.split(".")[-2] if "." in target else target.lower()
+        self.results = ResultsWriter(self.run_dir, cfg, model_name)
+        log.info("result reports: %s", self.results.directory)
 
         self.tb: SummaryWriter | None = None
         if cfg.training.logging.get("tb", True):
@@ -142,12 +147,10 @@ class Trainer:
 
             if epoch % self.save_every == 0 or epoch == self.epochs:
                 self._save_ckpt("last.pt", epoch, self.best_metric)
+            self.results.sync(self.tb)
 
         self._save_ckpt("last.pt", self.epochs, self.best_metric)
-        if self.tb is not None:
-            self.tb.close()
-        if self.wandb is not None:
-            self.wandb.finish()
+        self.results.sync(self.tb)
 
     def _train_epoch(self, epoch: int) -> float:
         self.model.train()
@@ -175,13 +178,18 @@ class Trainer:
         if self.tb is not None:
             self.tb.add_scalar("train/loss_epoch", meter.value, epoch)
             self.tb.add_scalar("train/lr", self.optimizer.param_groups[0]["lr"], epoch)
+        self.results.metrics("train", epoch, self.global_step, {"loss": meter.value, "lr": self.optimizer.param_groups[0]["lr"]})
         return meter.value
 
     def test(self, test_loader: DataLoader) -> None:
         checkpoint_path = self.run_dir / "ckpts" / "best.pt"
+        checkpoint_name = "final_weights"
+        checkpoint_epoch = self.epochs
         if self.best_metric >= 0 and checkpoint_path.is_file():
             checkpoint = torch.load(checkpoint_path, map_location=self.device, weights_only=True)
             self.model.load_state_dict(checkpoint["model"])
+            checkpoint_name = "best.pt"
+            checkpoint_epoch = int(checkpoint["epoch"])
             log.info(
                 "testing the best validation checkpoint from epoch %d",
                 checkpoint["epoch"],
@@ -189,7 +197,7 @@ class Trainer:
         else:
             log.info("testing the final model weights")
 
-        loss, dice, empty_masks, empty_false_positives = self._evaluate(test_loader, "test")
+        loss, dice, empty_masks, empty_false_positives = self._evaluate(test_loader, "test", report_split="test", epoch=checkpoint_epoch)
         false_positive_rate = empty_false_positives / empty_masks if empty_masks else float("nan")
         log.info(
             "test_loss=%.4f test_dice_mean=%.4f (%s) " "empty_masks=%d empty_mask_false_positives=%d empty_mask_fp_rate=%.4f",
@@ -200,14 +208,37 @@ class Trainer:
             empty_false_positives,
             false_positive_rate,
         )
+        statistics = {
+            "loss": loss,
+            "dice_mean": float(dice.nanmean()),
+            **{f"dice_{name}": value for name, value in zip(CHANNEL_NAMES, dice.tolist(), strict=True)},
+            "empty_masks": empty_masks,
+            "empty_mask_false_positives": empty_false_positives,
+            "empty_mask_fp_rate": false_positive_rate,
+        }
+        self.results.metrics("test", checkpoint_epoch, self.global_step, {**statistics, "checkpoint": checkpoint_name})
+        if self.tb is not None:
+            for name, value in statistics.items():
+                self.tb.add_scalar(f"test/{name}", value, checkpoint_epoch)
+        if self.wandb is not None:
+            self.wandb.log({f"test/{name}": value for name, value in statistics.items()})
+        self.results.sync(self.tb)
 
     @torch.no_grad()
-    def _evaluate(self, loader: DataLoader, description: str) -> tuple[float, torch.Tensor, int, int]:
+    def _evaluate(
+        self,
+        loader: DataLoader,
+        description: str,
+        *,
+        report_split: str | None = None,
+        epoch: int = 0,
+    ) -> tuple[float, torch.Tensor, int, int]:
         self.model.eval()
         loss_meter = RunningMean()
         dice_sum = torch.zeros(len(CHANNEL_NAMES))
         dice_counts = torch.zeros(len(CHANNEL_NAMES), dtype=torch.int64)
         empty_counts = torch.zeros(2, dtype=torch.int64, device=self.device)
+        sample_index = 0
         for batch in tqdm(loader, desc=description, leave=True):
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
@@ -216,6 +247,9 @@ class Trainer:
                 loss = self.loss_fn(logits, label)
             loss_meter.update(loss.item(), image.size(0))
             logits = logits.float()
+            if report_split is not None and sample_index < self.results.max_images:
+                self.results.overlays(image, label, logits, split=report_split, epoch=epoch, start_index=sample_index, tb=self.tb)
+            sample_index += image.size(0)
             batch_dice = dice_per_channel(logits, label).cpu()
             dice_sum += batch_dice.nan_to_num(nan=0.0)
             dice_counts += ~batch_dice.isnan()
@@ -228,8 +262,14 @@ class Trainer:
         return loss_meter.value, dice, empty_masks_count, empty_false_positives
 
     def _validate(self, epoch: int) -> tuple[float, torch.Tensor]:
-        loss, dice, _, _ = self._evaluate(self.val_loader, f"val {epoch}")
+        loss, dice, _, _ = self._evaluate(self.val_loader, f"val {epoch}", report_split="validation", epoch=epoch)
         mean_dice = float(dice.nanmean())
+        self.results.metrics(
+            "validation",
+            epoch,
+            self.global_step,
+            {"loss": loss, "dice_mean": mean_dice, **{f"dice_{name}": value for name, value in zip(CHANNEL_NAMES, dice.tolist(), strict=True)}},
+        )
 
         if self.tb is not None:
             self.tb.add_scalar("val/loss", loss, epoch)
@@ -246,6 +286,15 @@ class Trainer:
                 }
             )
         return loss, dice
+
+    def close(self) -> None:
+        if self.tb is not None:
+            self.tb.close()
+            self.tb = None
+        if self.wandb is not None:
+            self.wandb.finish()
+            self.wandb = None
+        self.results.sync(None)
 
     def _save_ckpt(self, name: str, epoch: int, metric: float) -> None:
         path = self.run_dir / "ckpts" / name
