@@ -1,5 +1,5 @@
-epochs: 50
-batch_size: 16
+epochs: 100
+batch_size: 32
 num_workers: 4
 val_every: 1
 save_every: 50
