@@ -1,7 +1,8 @@
 import torch
-from models.layers.double_conv_layer import DoubleConv
 from torch import nn
 from torch.nn import functional as F
+
+from src.models.layers.double_conv_layer import DoubleConv
 
 
 class UpLayers(nn.Module):

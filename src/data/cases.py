@@ -7,9 +7,8 @@ from pathlib import Path
 
 from sklearn.model_selection import train_test_split
 
-from src.data.consts import Case, CaseSplit
+from src.data.consts import Case, CaseSplit, Modalities
 
-MODALITIES = ("t1n", "t1c", "t2w", "t2f")
 SEG_SUFFIX = "seg"
 _CASE_ID_PATTERN = re.compile(r"(BraTS-GLI-[0-9]{5})-[0-9]{3}")
 
@@ -45,7 +44,7 @@ def list_cases(data_root: Path | str) -> list[Case]:
             continue
 
         case_id = case_dir.name
-        image_paths = [case_dir / f"{case_id}-{mod}.nii.gz" for mod in MODALITIES]
+        image_paths = [case_dir / f"{case_id}-{mod}.nii.gz" for mod in Modalities]
         label_path = case_dir / f"{case_id}-{SEG_SUFFIX}.nii.gz"
 
         # Skip incomplete cases

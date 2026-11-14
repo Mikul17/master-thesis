@@ -9,9 +9,9 @@ from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from data.model.dataset import BratsDataset
-from data.model.dataset_2d import BratsDataset2D
 from src.data.labels import CHANNEL_NAMES, LABEL_SCHEMA
+from src.data.model.dataset import BratsDataset
+from src.data.model.dataset_2d import BratsDataset2D
 from src.training.utils import RunningMean, get_device, resolve_run_dir
 
 log = logging.getLogger(__name__)

@@ -5,11 +5,11 @@ from pathlib import Path
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
 
-from data.model.dataset import BratsDataset
-from data.model.dataset_2d import BratsDataset2D
-from data.model.dataset_3d import BratsDataset3D
 from src.data.cases import list_cases
 from src.data.consts import Case, CaseSplit
+from src.data.model.dataset import BratsDataset
+from src.data.model.dataset_2d import BratsDataset2D
+from src.data.model.dataset_3d import BratsDataset3D
 from src.data.monai_transforms import get_val_transforms
 from src.data.split_manifest import load_or_create_split
 
