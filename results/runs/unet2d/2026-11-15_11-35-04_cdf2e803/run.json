@@ -1,0 +1,9 @@
+{
+  "model": "unet2d",
+  "run_name": "unet2d_debug",
+  "run_id": "2026-11-15_11-35-04_cdf2e803",
+  "started_at": "2026-11-15T11:35:04.709672+01:00",
+  "source_commit": "d223b948ba1245ba5ca8304209c87bc00f76069e",
+  "source_dirty": false,
+  "label_schema": "brats2023-regions-v1"
+}
