@@ -124,6 +124,15 @@ class Trainer:
         )
 
     def fit(self) -> None:
+        log.info(
+            "Training setup: device=%s, AMP=%s, batch_size=%s, train_batches=%d, validation_batches=%d, epochs=%d",
+            self.device,
+            self.use_amp,
+            self.train_loader.batch_size,
+            len(self.train_loader),
+            len(self.val_loader),
+            self.epochs,
+        )
         for epoch in range(self.start_epoch, self.epochs + 1):
             train_loss = self._train_epoch(epoch)
             log.info("epoch %d train_loss=%.4f", epoch, train_loss)
@@ -155,7 +164,7 @@ class Trainer:
     def _train_epoch(self, epoch: int) -> float:
         self.model.train()
         meter = RunningMean()
-        pbar = tqdm(self.train_loader, desc=f"train: Epoch {epoch}", leave=False)
+        pbar = tqdm(self.train_loader, desc=f"Train {epoch}/{self.epochs}", unit="batch")
         for batch in pbar:
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
@@ -173,7 +182,7 @@ class Trainer:
             self.global_step += 1
             if self.tb is not None:
                 self.tb.add_scalar("train/loss_step", loss.item(), self.global_step)
-            pbar.set_postfix(loss=f"{meter.value:.4f}")
+            pbar.set_postfix(loss=f"{meter.value:.4f}", refresh=False)
 
         if self.tb is not None:
             self.tb.add_scalar("train/loss_epoch", meter.value, epoch)
@@ -239,7 +248,7 @@ class Trainer:
         dice_counts = torch.zeros(len(CHANNEL_NAMES), dtype=torch.int64)
         empty_counts = torch.zeros(2, dtype=torch.int64, device=self.device)
         sample_index = 0
-        for batch in tqdm(loader, desc=description, leave=True):
+        for batch in tqdm(loader, desc=description, unit="batch"):
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
             with torch.amp.autocast("cuda", enabled=self.use_amp):
@@ -262,7 +271,7 @@ class Trainer:
         return loss_meter.value, dice, empty_masks_count, empty_false_positives
 
     def _validate(self, epoch: int) -> tuple[float, torch.Tensor]:
-        loss, dice, _, _ = self._evaluate(self.val_loader, f"val {epoch}", report_split="validation", epoch=epoch)
+        loss, dice, _, _ = self._evaluate(self.val_loader, f"Validation {epoch}/{self.epochs}", report_split="validation", epoch=epoch)
         mean_dice = float(dice.nanmean())
         self.results.metrics(
             "validation",

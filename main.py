@@ -12,12 +12,17 @@ from src.training.scheduler import build_scheduler
 from src.training.trainer import Trainer
 from src.training.utils import set_seed
 
+log = logging.getLogger(__name__)
+
 
 @hydra.main(config_path="configs", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
+    log.info("Starting run %s (model=%s)", cfg.run_name, cfg.model._target_)
     set_seed(cfg.seed)
     model = hydra.utils.instantiate(cfg.model)
+    log.info("Loading the BraTS case split from %s", cfg.data.root)
     splits = load_data_split(cfg)
+    log.info("Preparing train and validation loaders (including slice cache)")
     loaders = build_loaders(cfg, splits)
     loss_fn = hydra.utils.instantiate(cfg.training.loss)
     optimizer = build_optimizer(model, cfg.training.optimizer)
@@ -25,6 +30,7 @@ def main(cfg: DictConfig) -> None:
     trainer = Trainer(model, loaders, loss_fn, optimizer, scheduler, cfg)
     try:
         trainer.fit()
+        log.info("Preparing the test loader (including slice cache)")
         trainer.test(build_test_loader(cfg, splits))
     finally:
         trainer.close()
@@ -34,9 +40,7 @@ def main(cfg: DictConfig) -> None:
         try:
             publish_results(trainer.results.directory, base=str(cfg.get("reporting", {}).get("github_base", "main")))
         except Exception as error:
-            logging.getLogger(__name__).warning(
-                "Training/test completed, but result publication failed: %s. Results remain saved locally/Drive.", error
-            )
+            log.warning("Training/test completed, but result publication failed: %s. Results remain saved locally/Drive.", error)
 
 
 if __name__ == "__main__":
