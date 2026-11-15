@@ -1,0 +1,51 @@
+model:
+  _target_: src.models.unet2d.UNet2D
+  in_channels: 4
+  out_channels: 3
+  base_channels: 32
+  depth: 4
+  bilinear: true
+training:
+  epochs: 2
+  batch_size: 2
+  num_workers: 0
+  val_every: 1
+  amp: false
+  augment: true
+  loss:
+    _target_: src.training.loss.DiceBCELoss
+    weight_dice: 1.0
+    weight_bce: 1.0
+    smooth: 1.0
+  optimizer:
+    name: adamw
+    lr: 0.001
+    weight_decay: 0.0
+  scheduler:
+    name: cosine
+    t_max: 2
+    eta_min: 0.0
+  logging:
+    tb: true
+    wandb: false
+    wandb_project: brats-2d
+  save_every: 1
+  resume: false
+seed: 42
+run_name: unet2d_debug
+device: auto
+reporting:
+  root: ./results/runs
+  timezone: Europe/Warsaw
+  max_images: 4
+  sample_image_channel: 1
+  publish_pr: true
+  github_base: main
+data:
+  root: ./data/raw/ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData
+  cache_dir: ./data/cache
+  mode: 2d
+  empty_frac: 0.3
+  val_frac: 0.15
+  test_frac: 0.15
+  limit_cases: 5
