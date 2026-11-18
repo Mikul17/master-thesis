@@ -113,6 +113,7 @@ class Trainer:
         self.start_epoch = 1
         if bool(cfg.training.get("resume", True)):
             self._maybe_resume()
+        self.results.record_runtime(self.device, amp_enabled=self.use_amp, start_epoch=self.start_epoch)
 
     def _maybe_resume(self) -> None:
         ckpt_path = self.run_dir / "ckpts" / "last.pt"

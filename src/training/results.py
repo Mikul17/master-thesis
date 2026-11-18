@@ -3,10 +3,12 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
+import platform
 import re
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -106,6 +108,36 @@ class ResultsWriter:
         _write_json(self.directory / "run.json", self.metadata)
         OmegaConf.save(cfg, self.directory / "config.yaml", resolve=True)
         self.sync(None)
+
+    def record_runtime(self, device: torch.device, *, amp_enabled: bool, start_epoch: int) -> None:
+        runtime = {
+            "recorded_at": datetime.now(UTC).isoformat(),
+            "start_epoch": start_epoch,
+            "environment": "colab" if "COLAB_RELEASE_TAG" in os.environ else "other",
+            "colab_release_tag": os.environ.get("COLAB_RELEASE_TAG"),
+            "os": platform.platform(),
+            "python_version": platform.python_version(),
+            "pytorch_version": str(torch.__version__),
+            "pytorch_cuda_version": torch.version.cuda,
+            "cudnn_version": torch.backends.cudnn.version(),
+            "device": str(device),
+            "amp_enabled": amp_enabled,
+            "cpu": {
+                "processor": platform.processor() or platform.machine(),
+                "logical_cores": os.cpu_count(),
+            },
+            "gpu": None,
+        }
+        if device.type == "cuda":
+            properties = torch.cuda.get_device_properties(device)
+            runtime["gpu"] = {
+                "name": properties.name,
+                "total_memory_bytes": properties.total_memory,
+                "compute_capability": f"{properties.major}.{properties.minor}",
+            }
+        self.metadata.setdefault("runtime_history", []).append(runtime)
+        _write_json(self.directory / "run.json", self.metadata)
+        _write_json(self.snapshot / "run.json", self.metadata)
 
     def metrics(self, split: str, epoch: int, step: int, values: dict[str, Any]) -> None:
         row = {"split": split, "epoch": epoch, "global_step": step, **{key: _finite(value) for key, value in values.items()}}
