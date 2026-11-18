@@ -136,10 +136,12 @@ class ResultsWriter:
         epoch: int,
         start_index: int,
         tb: SummaryWriter | None,
-    ) -> None:
+        sample_indices: list[int] | None = None,
+        largest_tumor_index: int | None = None,
+    ) -> int:
         count = min(len(images), self.max_images - start_index)
         if count <= 0:
-            return
+            return 0
 
         if images.ndim != 4 or targets.shape[1] != 3 or self.sample_image_channel >= images.shape[1]:
             raise ValueError("Mask overlays require 2D batches with three WT/TC/ET target channels")
@@ -148,6 +150,8 @@ class ResultsWriter:
         folder.mkdir(parents=True, exist_ok=True)
         colors = np.array([[0.1, 0.85, 0.2], [1.0, 0.65, 0.05], [1.0, 0.15, 0.15]])
         for offset in range(count):
+            index = sample_indices[offset] if sample_indices is not None else start_index + offset
+            sample_name = f"case_{index:04d}" if sample_indices is not None else f"sample_{index:04d}"
             image = images[offset, self.sample_image_channel].detach().float().cpu().numpy().T
             target = targets[offset].detach().cpu().numpy().astype(bool).transpose(0, 2, 1)
             prediction = (logits[offset].detach().float().sigmoid() > 0.5).cpu().numpy().transpose(0, 2, 1)
@@ -168,20 +172,21 @@ class ResultsWriter:
                         overlay[masks[channel], :3] = color
                         overlay[masks[channel], 3] = 0.45
                     axis.imshow(overlay, origin="lower")
-                axis.set_title(title)
+                axis.set_title(f"{title} (empty)" if masks is not None and not masks.any() else title)
                 axis.set_axis_off()
-            index = start_index + offset
-            figure.suptitle(f"{split} | epoch {epoch} | sample {index} | threshold 0.5")
+            selection = " | largest WT mask" if index == largest_tumor_index else ""
+            figure.suptitle(f"{split} | epoch {epoch} | {sample_name}{selection} | threshold 0.5")
             figure.legend(
                 handles=[Patch(color=color, label=name) for color, name in zip(colors, CHANNEL_NAMES, strict=True)], loc="lower center", ncol=3
             )
             figure.subplots_adjust(left=0.02, right=0.98, bottom=0.14, top=0.83, wspace=0.03)
             canvas.draw()
-            figure.savefig(folder / f"sample_{index:04d}.png")
+            figure.savefig(folder / f"{sample_name}.png")
             if tb is not None:
                 rgb = np.asarray(canvas.buffer_rgba())[..., :3].copy()
-                tb.add_image(f"{split}/sample_{index:04d}", rgb, epoch, dataformats="HWC")
+                tb.add_image(f"{split}/{sample_name}", rgb, epoch, dataformats="HWC")
             figure.clear()
+        return count
 
     def sync(self, tb: SummaryWriter | None) -> None:
         if tb is not None:

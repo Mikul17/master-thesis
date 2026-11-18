@@ -97,4 +97,4 @@ class BratsDataset(Dataset[dict[str, torch.Tensor]], ABC):
         image, label = image.float(), label.float()
         if self.augment:
             image, label = self._augment(image, label)
-        return {"image": image, "label": label}
+        return {"image": image, "label": label, "index": torch.tensor(idx, dtype=torch.int64)}

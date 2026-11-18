@@ -61,6 +61,18 @@ class BratsDataset2D(BratsDataset):
         label = torch.from_numpy(np.array(self.labels[idx]))
         return image, label
 
+    def largest_tumor_index(self) -> int:
+        if not len(self):
+            raise ValueError("Cannot select a tumor preview from an empty dataset")
+        largest_index, largest_area = 0, -1
+        for start in range(0, len(self), 128):
+            areas = np.count_nonzero(self.labels[start : start + 128, 0], axis=(1, 2))
+            offset = int(areas.argmax())
+            if areas[offset] > largest_area:
+                largest_index = start + offset
+                largest_area = int(areas[offset])
+        return largest_index
+
     def _augment(self, image: torch.Tensor, label: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         image, label = super()._augment(image, label)
         if torch.rand(()) < 0.5:

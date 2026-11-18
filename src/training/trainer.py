@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import random
 from pathlib import Path
 
 import torch
@@ -71,6 +72,26 @@ class Trainer:
         model_name = target.split(".")[-2] if "." in target else target.lower()
         self.results = ResultsWriter(self.run_dir, cfg, model_name)
         log.info("result reports: %s", self.results.directory)
+        self.validation_indices: list[int] = []
+        self.largest_validation_index: int | None = None
+        validation_dataset = self.val_loader.dataset
+        preview_count = min(self.results.max_images, len(validation_dataset))
+        if preview_count:
+            if isinstance(validation_dataset, BratsDataset2D):
+                self.largest_validation_index = validation_dataset.largest_tumor_index()
+            else:
+                self.largest_validation_index = max(
+                    range(len(validation_dataset)),
+                    key=lambda index: int(validation_dataset[index]["label"][0].count_nonzero()),
+                )
+            candidates = [index for index in range(len(validation_dataset)) if index != self.largest_validation_index]
+            random_indices = random.Random(int(cfg.seed)).sample(candidates, k=preview_count - 1)
+            self.validation_indices = sorted([self.largest_validation_index, *random_indices])
+            log.info(
+                "validation preview indices: %s (largest WT mask: %d)",
+                self.validation_indices,
+                self.largest_validation_index,
+            )
 
         self.tb: SummaryWriter | None = None
         if cfg.training.logging.get("tb", True):
@@ -256,9 +277,25 @@ class Trainer:
                 loss = self.loss_fn(logits, label)
             loss_meter.update(loss.item(), image.size(0))
             logits = logits.float()
-            if report_split is not None and sample_index < self.results.max_images:
-                self.results.overlays(image, label, logits, split=report_split, epoch=epoch, start_index=sample_index, tb=self.tb)
-            sample_index += image.size(0)
+            if report_split == "validation":
+                indices = batch["index"].tolist()
+                offsets = [offset for offset, index in enumerate(indices) if index in self.validation_indices]
+                if offsets:
+                    self.results.overlays(
+                        image[offsets],
+                        label[offsets],
+                        logits[offsets],
+                        split=report_split,
+                        epoch=epoch,
+                        start_index=0,
+                        tb=self.tb,
+                        sample_indices=[indices[offset] for offset in offsets],
+                        largest_tumor_index=self.largest_validation_index,
+                    )
+            elif report_split is not None and sample_index < self.results.max_images:
+                sample_index += self.results.overlays(
+                    image, label, logits, split=report_split, epoch=epoch, start_index=sample_index, tb=self.tb
+                )
             batch_dice = dice_per_channel(logits, label).cpu()
             dice_sum += batch_dice.nan_to_num(nan=0.0)
             dice_counts += ~batch_dice.isnan()
