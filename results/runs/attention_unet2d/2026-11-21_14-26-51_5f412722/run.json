@@ -1,0 +1,33 @@
+{
+  "model": "attention_unet2d",
+  "run_name": "attention_unet2d_full",
+  "run_id": "2026-11-21_14-26-51_5f412722",
+  "started_at": "2026-11-21T14:26:51.722970+01:00",
+  "source_commit": "097691bcbfc57618fbb51b23b474ebd326c8cab3",
+  "source_dirty": false,
+  "label_schema": "brats2023-regions-v1",
+  "runtime_history": [
+    {
+      "recorded_at": "2026-11-21T13:26:52.192190+00:00",
+      "start_epoch": 1,
+      "environment": "colab",
+      "colab_release_tag": "release-colab-external-images_20261118-060058_RC00",
+      "os": "Linux-6.6.159+-x86_64-with-glibc2.39",
+      "python_version": "3.13.16",
+      "pytorch_version": "2.14.1+cu130",
+      "pytorch_cuda_version": "13.0",
+      "cudnn_version": 92800,
+      "device": "cuda",
+      "amp_enabled": true,
+      "cpu": {
+        "processor": "x86_64",
+        "logical_cores": 48
+      },
+      "gpu": {
+        "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+        "total_memory_bytes": 101974081536,
+        "compute_capability": "12.0"
+      }
+    }
+  ]
+}
