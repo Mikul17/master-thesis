@@ -1,0 +1,14 @@
+{
+  "split": "test",
+  "epoch": 9,
+  "global_step": 253500,
+  "loss": 0.11357415535354543,
+  "dice_mean": 0.8108993172645569,
+  "dice_WT": 0.8381293416023254,
+  "dice_TC": 0.800787091255188,
+  "dice_ET": 0.793781578540802,
+  "empty_masks": 5347,
+  "empty_mask_false_positives": 122,
+  "empty_mask_fp_rate": 0.0228165326351225,
+  "checkpoint": "best.pt"
+}
