@@ -109,7 +109,7 @@ class ResultsWriter:
         OmegaConf.save(cfg, self.directory / "config.yaml", resolve=True)
         self.sync(None)
 
-    def record_runtime(self, device: torch.device, *, amp_enabled: bool, start_epoch: int) -> None:
+    def record_runtime(self, device: torch.device, *, amp_enabled: bool, start_epoch: int, precision: str | None = None) -> None:
         runtime = {
             "recorded_at": datetime.now(UTC).isoformat(),
             "start_epoch": start_epoch,
@@ -122,6 +122,7 @@ class ResultsWriter:
             "cudnn_version": torch.backends.cudnn.version(),
             "device": str(device),
             "amp_enabled": amp_enabled,
+            "precision": precision,
             "cpu": {
                 "processor": platform.processor() or platform.machine(),
                 "logical_cores": os.cpu_count(),

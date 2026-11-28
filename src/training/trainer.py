@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from tqdm import tqdm
 from src.data.labels import CHANNEL_NAMES, LABEL_SCHEMA
 from src.data.model.dataset import BratsDataset
 from src.data.model.dataset_2d import BratsDataset2D
+from src.models.unetplusplus2d import UNetPlusPlus2D
 from src.training.loss import primary_logits, supervised_loss
 from src.training.results import ResultsWriter
 from src.training.utils import RunningMean, get_device, resolve_run_dir
@@ -64,7 +66,12 @@ class Trainer:
         self.val_every = int(cfg.training.get("val_every", 1))
         self.save_every = int(cfg.training.get("save_every", 1))
         self.use_amp = bool(cfg.training.get("amp", True)) and self.device.type == "cuda"
-        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        self.amp_dtype = torch.float16
+        self.is_unetplusplus = isinstance(model, UNetPlusPlus2D)
+        if self.is_unetplusplus and self.use_amp:
+            self.use_amp = torch.cuda.is_bf16_supported(including_emulation=False)
+            self.amp_dtype = torch.bfloat16
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp and self.amp_dtype == torch.float16)
 
         self.run_dir: Path = resolve_run_dir(cfg.run_name)
         (self.run_dir / "ckpts").mkdir(parents=True, exist_ok=True)
@@ -113,12 +120,19 @@ class Trainer:
         self.start_epoch = 1
         if bool(cfg.training.get("resume", True)):
             self._maybe_resume()
-        self.results.record_runtime(self.device, amp_enabled=self.use_amp, start_epoch=self.start_epoch)
+        self.results.record_runtime(
+            self.device,
+            amp_enabled=self.use_amp,
+            start_epoch=self.start_epoch,
+            precision=str(self.amp_dtype if self.use_amp else torch.float32),
+        )
 
     def _maybe_resume(self) -> None:
         ckpt_path = self.run_dir / "ckpts" / "last.pt"
         if not ckpt_path.exists():
-            return
+            ckpt_path = ckpt_path.with_name("best.pt")
+            if not ckpt_path.exists():
+                return
         ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=False)
         if ckpt.get("label_schema") != LABEL_SCHEMA:
             raise ValueError(f"Checkpoint {ckpt_path} has an incompatible BraTS label schema. " "Start training in a fresh output directory.")
@@ -131,9 +145,14 @@ class Trainer:
         self.model.load_state_dict(ckpt["model"])
         if "optimizer" in ckpt:
             self.optimizer.load_state_dict(ckpt["optimizer"])
+        self._check_training_state()
         if "scheduler" in ckpt and self.scheduler is not None and ckpt["scheduler"]:
             self.scheduler.load_state_dict(ckpt["scheduler"])
-        if "scaler" in ckpt and ckpt["scaler"]:
+            if ckpt_path.name == "best.pt":
+                self.scheduler.step()
+        if self.scaler.is_enabled() and ckpt.get("scaler"):
+            if ckpt["scaler"]["scale"] < torch.finfo(torch.float32).tiny:
+                raise FloatingPointError(f"Invalid gradient scale in {ckpt_path}")
             self.scaler.load_state_dict(ckpt["scaler"])
         self.global_step = int(ckpt.get("global_step", 0))
         self.best_metric = float(ckpt.get("best_metric", -1.0))
@@ -192,18 +211,25 @@ class Trainer:
             label = batch["label"].to(self.device, non_blocking=True)
 
             self.optimizer.zero_grad(set_to_none=True)
-            with torch.amp.autocast("cuda", enabled=self.use_amp):
+            with torch.amp.autocast("cuda", dtype=self.amp_dtype, enabled=self.use_amp):
                 outputs = self.model(image)
                 loss = supervised_loss(self.loss_fn, outputs, label)
 
+            loss_value = loss.item()
+            if not math.isfinite(loss_value):
+                raise FloatingPointError(f"Nonfinite train loss at epoch {epoch}, step {self.global_step + 1}, indices {batch.get('index')}")
             self.scaler.scale(loss).backward()
+            if self.is_unetplusplus:
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=12.0, error_if_nonfinite=True)
             self.scaler.step(self.optimizer)
             self.scaler.update()
+            if self.scaler.is_enabled() and self.scaler.get_scale() < torch.finfo(torch.float32).tiny:
+                raise FloatingPointError(f"Exhausted FP16 gradient scale at epoch {epoch}, step {self.global_step + 1}")
 
-            meter.update(loss.item(), image.size(0))
+            meter.update(loss_value, image.size(0))
             self.global_step += 1
             if self.tb is not None:
-                self.tb.add_scalar("train/loss_step", loss.item(), self.global_step)
+                self.tb.add_scalar("train/loss_step", loss_value, self.global_step)
             pbar.set_postfix(loss=f"{meter.value:.4f}", refresh=False)
 
         if self.tb is not None:
@@ -273,10 +299,13 @@ class Trainer:
         for batch in tqdm(loader, desc=description, unit="batch"):
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
-            with torch.amp.autocast("cuda", enabled=self.use_amp):
+            with torch.amp.autocast("cuda", dtype=self.amp_dtype, enabled=self.use_amp):
                 logits = primary_logits(self.model(image))
                 loss = self.loss_fn(logits, label)
-            loss_meter.update(loss.item(), image.size(0))
+            loss_value = loss.item()
+            if not math.isfinite(loss_value):
+                raise FloatingPointError(f"Nonfinite {description} loss at epoch {epoch}, indices {batch.get('index')}")
+            loss_meter.update(loss_value, image.size(0))
             logits = logits.float()
             if report_split == "validation":
                 indices = batch["index"].tolist()
@@ -343,7 +372,17 @@ class Trainer:
             self.wandb = None
         self.results.sync(None)
 
+    def _check_training_state(self) -> None:
+        for name, tensor in self.model.state_dict().items():
+            if tensor.is_floating_point() and not torch.isfinite(tensor).all():
+                raise FloatingPointError(f"Nonfinite model tensor: {name}")
+        for state in self.optimizer.state.values():
+            for name, value in state.items():
+                if isinstance(value, torch.Tensor) and not torch.isfinite(value).all():
+                    raise FloatingPointError(f"Nonfinite optimizer tensor: {name}")
+
     def _save_ckpt(self, name: str, epoch: int, metric: float) -> None:
+        self._check_training_state()
         path = self.run_dir / "ckpts" / name
         tmp = path.with_suffix(path.suffix + ".tmp")
         torch.save(
@@ -358,7 +397,7 @@ class Trainer:
                 "model": self.model.state_dict(),
                 "optimizer": self.optimizer.state_dict(),
                 "scheduler": (self.scheduler.state_dict() if self.scheduler is not None else None),
-                "scaler": self.scaler.state_dict() if self.use_amp else None,
+                "scaler": self.scaler.state_dict() if self.scaler.is_enabled() else None,
                 "cfg": OmegaConf.to_container(self.cfg, resolve=True),
             },
             tmp,

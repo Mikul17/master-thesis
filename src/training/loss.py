@@ -58,6 +58,10 @@ class DiceBCELoss(nn.Module):
         self.smooth = smooth
 
     def forward(self, logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        if logits.dtype in (torch.float16, torch.bfloat16):
+            logits = logits.float()
+        if target.dtype in (torch.float16, torch.bfloat16):
+            target = target.float()
         bce = F.binary_cross_entropy_with_logits(logits, target)
 
         probs = torch.sigmoid(logits)

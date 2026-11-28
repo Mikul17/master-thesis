@@ -10,7 +10,7 @@ from src.data.data_loader import build_loaders, build_test_loader, load_data_spl
 from src.training.optimizer import build_optimizer
 from src.training.scheduler import build_scheduler
 from src.training.trainer import Trainer
-from src.training.utils import set_seed
+from src.training.utils import get_device, set_seed
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 def main(cfg: DictConfig) -> None:
     log.info("Starting run %s (model=%s)", cfg.run_name, cfg.model._target_)
     set_seed(cfg.seed)
-    model = hydra.utils.instantiate(cfg.model)
+    model = hydra.utils.instantiate(cfg.model).to(get_device(cfg.get("device", "auto")))
     log.info("Loading the BraTS case split from %s", cfg.data.root)
     splits = load_data_split(cfg)
     log.info("Preparing train and validation loaders (including slice cache)")
