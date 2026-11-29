@@ -1,0 +1,34 @@
+{
+  "model": "unetplusplus2d",
+  "run_name": "unet_plusplus_fixed_1",
+  "run_id": "2026-11-28_18-18-34_f6649c20",
+  "started_at": "2026-11-28T18:18:34.755198+01:00",
+  "source_commit": "2a023bf533ce2241140f7336cc7481f95450eac1",
+  "source_dirty": false,
+  "label_schema": "brats2023-regions-v1",
+  "runtime_history": [
+    {
+      "recorded_at": "2026-11-28T17:18:35.742026+00:00",
+      "start_epoch": 1,
+      "environment": "colab",
+      "colab_release_tag": "release-colab-external-images_20261118-060058_RC00",
+      "os": "Linux-6.6.159+-x86_64-with-glibc2.39",
+      "python_version": "3.13.16",
+      "pytorch_version": "2.14.1+cu130",
+      "pytorch_cuda_version": "13.0",
+      "cudnn_version": 92800,
+      "device": "cuda",
+      "amp_enabled": true,
+      "precision": "torch.bfloat16",
+      "cpu": {
+        "processor": "x86_64",
+        "logical_cores": 12
+      },
+      "gpu": {
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 85094825984,
+        "compute_capability": "8.0"
+      }
+    }
+  ]
+}
