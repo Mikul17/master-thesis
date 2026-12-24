@@ -1,0 +1,6 @@
+data:
+  mode: 3d
+  patch_size: [96, 96, 96]  # training crop and validation/test sliding window
+  patch_stride: ${data.patch_size}  # training grid; edge patches cover the whole scan
+training:
+  batch_size: 1

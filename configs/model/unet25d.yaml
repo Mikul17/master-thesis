@@ -1,0 +1,4 @@
+defaults:
+  - unet2d
+  - /input@_global_: context
+  - _self_

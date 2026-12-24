@@ -1,0 +1,6 @@
+defaults:
+  - unet2d
+  - /input@_global_: volume
+  - _self_
+
+_target_: src.models.unet2d.UNet3D
