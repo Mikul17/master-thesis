@@ -201,7 +201,9 @@ def publish_results(directory: Path, *, base: str = "main") -> str | None:
     files = _publication_files(directory)
     token = _get_github_token()
     if not token:
-        logger.warning("Result PR skipped: add the GITHUB_TOKEN Colab secret (Contents and Pull requests: write). Report: %s", directory)
+        logger.warning(
+            "Result PR skipped: set GITHUB_TOKEN (Contents and Pull requests: write), or add the Colab secret. Report: %s", directory
+        )
         return None
     model = safe_name(metadata["model"])
     started = datetime.fromisoformat(metadata["started_at"])
@@ -249,7 +251,7 @@ def publish_results(directory: Path, *, base: str = "main") -> str | None:
             target = checkout / destination / source.relative_to(directory)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-        git(["add", "--", destination.as_posix()], checkout)
+        git(["add", "-f", "--", destination.as_posix()], checkout)
         if git(["diff", "--cached", "--name-only"], checkout):
             git(["-c", "user.name=BraTS results", "-c", "user.email=results@users.noreply.github.com", "commit", "-m", title], checkout)
         git(["push", "origin", f"HEAD:refs/heads/{branch}"], checkout)

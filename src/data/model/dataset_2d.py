@@ -100,6 +100,9 @@ class BratsDataset2D(BratsDataset):
                 image_support = image.flatten(0, -2).any(dim=0)
                 empty_candidates.extend((index, z) for z in torch.where(image_support & ~foreground)[0].tolist())
 
+        return self._sample_empty_slices(selected, empty_candidates)
+
+    def _sample_empty_slices(self, selected: list[list[int]], empty_candidates: list[tuple[int, int]]) -> list[list[int]]:
         if empty_candidates:
             n_foreground = sum(map(len, selected))
             n_empty = len(empty_candidates)

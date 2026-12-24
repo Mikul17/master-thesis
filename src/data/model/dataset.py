@@ -13,6 +13,7 @@ from torch.utils.data import Dataset
 
 from src.data.consts import Case, DataMode
 from src.data.labels import LABEL_SCHEMA
+from src.data.volume_cache import load_normalized_case
 
 
 class BratsDataset(Dataset[dict[str, torch.Tensor]], ABC):
@@ -37,6 +38,7 @@ class BratsDataset(Dataset[dict[str, torch.Tensor]], ABC):
         if cache_dir is None:
             raise ValueError("cache_dir is required")
         self.cases = cases
+        self.cache_root = Path(cache_dir)
         self.transforms_3d = transforms_3d
         self.cache_key = cache_key
         self.augment = augment
@@ -53,7 +55,7 @@ class BratsDataset(Dataset[dict[str, torch.Tensor]], ABC):
             for case in cases
         ]
         case_digest = sha256(json.dumps(sources).encode("utf-8")).hexdigest()
-        self.cache_dir = Path(cache_dir) / LABEL_SCHEMA / case_digest / cache_variant
+        self.cache_dir = self.cache_root / LABEL_SCHEMA / case_digest / cache_variant
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         with FileLock(self.cache_dir / ".lock"):
@@ -72,10 +74,7 @@ class BratsDataset(Dataset[dict[str, torch.Tensor]], ABC):
         """Return the number of available samples."""
 
     def _load_case(self, case: Case) -> tuple[torch.Tensor, torch.Tensor]:
-        sample = self.transforms_3d({"image": case["image"], "label": case["label"]})
-        image = torch.as_tensor(sample["image"]).as_subclass(torch.Tensor).contiguous()
-        label = torch.as_tensor(sample["label"]).as_subclass(torch.Tensor).contiguous()
-        return image, label
+        return load_normalized_case(case, self.transforms_3d)
 
     def _augment(self, image: torch.Tensor, label: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         if torch.rand(()) < self.aug_flip_prob:

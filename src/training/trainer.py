@@ -6,6 +6,7 @@ import random
 from pathlib import Path
 
 import torch
+from monai.inferers import sliding_window_inference
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
@@ -14,6 +15,7 @@ from tqdm import tqdm
 from src.data.labels import CHANNEL_NAMES, LABEL_SCHEMA
 from src.data.model.dataset import BratsDataset
 from src.data.model.dataset_2d import BratsDataset2D
+from src.data.model.dataset_3d import BratsDataset3D
 from src.models.unetplusplus2d import UNetPlusPlus2D
 from src.training.loss import primary_logits, supervised_loss
 from src.training.results import ResultsWriter
@@ -58,6 +60,11 @@ class Trainer:
             for name, dataset in datasets.items()
             if isinstance(dataset, BratsDataset2D) and dataset.empty_frac
         }
+        self.patch_sampling = {
+            name: dataset.patch_sampling for name, dataset in datasets.items() if isinstance(dataset, BratsDataset3D) and dataset.patch_sampling
+        }
+        if self.patch_sampling:
+            log.info("3D patch sampling: %s", self.patch_sampling)
         self.loss_fn = loss_fn
         self.optimizer = optimizer
         self.scheduler = scheduler
@@ -77,14 +84,18 @@ class Trainer:
         (self.run_dir / "ckpts").mkdir(parents=True, exist_ok=True)
         target = str(cfg.get("model", {}).get("_target_", type(model).__name__))
         model_name = target.split(".")[-2] if "." in target else target.lower()
+        if cfg.data.mode != "2d":
+            model_name = model_name.removesuffix("2d") + cfg.data.mode.replace(".", "")
         self.results = ResultsWriter(self.run_dir, cfg, model_name)
+        if self.patch_sampling:
+            self.results.metadata["patch_sampling"] = self.patch_sampling
         log.info("result reports: %s", self.results.directory)
         self.validation_indices: list[int] = []
         self.largest_validation_index: int | None = None
         validation_dataset = self.val_loader.dataset
         preview_count = min(self.results.max_images, len(validation_dataset))
         if preview_count:
-            if isinstance(validation_dataset, BratsDataset2D):
+            if isinstance(validation_dataset, (BratsDataset2D, BratsDataset3D)):
                 self.largest_validation_index = validation_dataset.largest_tumor_index()
             else:
                 self.largest_validation_index = max(
@@ -102,7 +113,8 @@ class Trainer:
 
         self.tb: SummaryWriter | None = None
         if cfg.training.logging.get("tb", True):
-            self.tb = SummaryWriter(log_dir=str(self.run_dir / "tb"))
+            tb_path = self.results.directory / "tb" if self.results.in_place else self.run_dir / "tb"
+            self.tb = SummaryWriter(log_dir=str(tb_path))
 
         self.wandb = None
         if cfg.training.logging.get("wandb", False):
@@ -134,6 +146,9 @@ class Trainer:
             if not ckpt_path.exists():
                 return
         ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=False)
+        old_data = ckpt.get("cfg", {}).get("data", {})
+        if old_data.get("mode", "2d") != self.cfg.data.mode or old_data.get("context_slices", 1) != self.cfg.data.get("context_slices", 1):
+            raise ValueError(f"Checkpoint {ckpt_path} uses a different input mode or slice context")
         if ckpt.get("label_schema") != LABEL_SCHEMA:
             raise ValueError(f"Checkpoint {ckpt_path} has an incompatible BraTS label schema. " "Start training in a fresh output directory.")
         if ckpt.get("data_split", {}) != self.data_split:
@@ -141,6 +156,10 @@ class Trainer:
         if ckpt.get("slice_sampling", {}) != self.slice_sampling:
             raise ValueError(
                 f"Checkpoint {ckpt_path} has different empty-slice sampling settings. " "Start training in a fresh output directory."
+            )
+        if ckpt.get("patch_sampling", {}) != self.patch_sampling:
+            raise ValueError(
+                f"Checkpoint {ckpt_path} has a different 3D patch grid or sampling policy. Start training in a fresh output directory."
             )
         self.model.load_state_dict(ckpt["model"])
         if "optimizer" in ckpt:
@@ -281,6 +300,9 @@ class Trainer:
             self.wandb.log({f"test/{name}": value for name, value in statistics.items()})
         self.results.sync(self.tb)
 
+    def _primary_prediction(self, image: torch.Tensor) -> torch.Tensor:
+        return primary_logits(self.model(image))
+
     @torch.no_grad()
     def _evaluate(
         self,
@@ -300,7 +322,11 @@ class Trainer:
             image = batch["image"].to(self.device, non_blocking=True)
             label = batch["label"].to(self.device, non_blocking=True)
             with torch.amp.autocast("cuda", dtype=self.amp_dtype, enabled=self.use_amp):
-                logits = primary_logits(self.model(image))
+                patch = self.cfg.data.get("patch_size")
+                if self.cfg.data.mode == "3d" and patch is not None:
+                    logits = sliding_window_inference(image, tuple(patch), 1, self._primary_prediction, overlap=0.25)
+                else:
+                    logits = self._primary_prediction(image)
                 loss = self.loss_fn(logits, label)
             loss_value = loss.item()
             if not math.isfinite(loss_value):
@@ -394,6 +420,7 @@ class Trainer:
                 "label_schema": LABEL_SCHEMA,
                 "data_split": self.data_split,
                 "slice_sampling": self.slice_sampling,
+                "patch_sampling": self.patch_sampling,
                 "model": self.model.state_dict(),
                 "optimizer": self.optimizer.state_dict(),
                 "scheduler": (self.scheduler.state_dict() if self.scheduler is not None else None),

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import prod
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -25,6 +27,8 @@ from src.models.layers.unetplusplus_layers import UNetPlusPlusConv, UNetPlusPlus
 
 
 class UNetPlusPlus2D(nn.Module):
+    spatial_dims = 2
+
     def __init__(
         self,
         in_channels: int = 4,
@@ -34,8 +38,14 @@ class UNetPlusPlus2D(nn.Module):
         deep_supervision: bool = True,
         normalization: str = "instance",
         max_channels: int | None = None,
+        context_slices: int = 1,
     ) -> None:
         super().__init__()
+        if type(context_slices) is not int or context_slices < 1:
+            raise ValueError("context_slices must be a positive integer")
+        in_channels *= context_slices
+        dims = self.spatial_dims
+        conv = nn.Conv3d if dims == 3 else nn.Conv2d
         if depth < 1:
             raise ValueError("depth must be >= 1")
         if min(in_channels, out_channels, base_channels) < 1:
@@ -51,42 +61,41 @@ class UNetPlusPlus2D(nn.Module):
         channels = [base_channels * (2**i) for i in range(depth + 1)]
         if max_channels is not None:
             channels = [min(width, max_channels) for width in channels]
-        self.in_conv = UNetPlusPlusConv(in_channels, channels[0], normalization=normalization)
+        self.in_conv = UNetPlusPlusConv(in_channels, channels[0], normalization=normalization, spatial_dims=dims)
         self.downs = nn.ModuleList(
-            [UNetPlusPlusConv(channels[i], channels[i + 1], stride=2, normalization=normalization) for i in range(depth)]
+            [UNetPlusPlusConv(channels[i], channels[i + 1], stride=2, normalization=normalization, spatial_dims=dims) for i in range(depth)]
         )
 
         self.nested_ups = nn.ModuleDict(
             {
-                f"x_{i}_{j}": UNetPlusPlusUp(channels[i + 1], channels[i], j, normalization=normalization)
+                f"x_{i}_{j}": UNetPlusPlusUp(channels[i + 1], channels[i], j, normalization=normalization, spatial_dims=dims)
                 for j in range(1, depth + 1)
                 for i in range(depth - j + 1)
             }
         )
-        self.seg_heads = nn.ModuleList([nn.Conv2d(channels[0], out_channels, kernel_size=1, bias=False) for _ in range(depth)])
+        self.seg_heads = nn.ModuleList([conv(channels[0], out_channels, kernel_size=1, bias=False) for _ in range(depth)])
         self.apply(self._initialize_weights)
 
     @staticmethod
     def _initialize_weights(module: nn.Module) -> None:
-        if isinstance(module, nn.Conv2d | nn.ConvTranspose2d):
+        if isinstance(module, nn.Conv2d | nn.ConvTranspose2d | nn.Conv3d | nn.ConvTranspose3d):
             nn.init.kaiming_normal_(module.weight, a=1e-2)
             if module.bias is not None:
                 nn.init.zeros_(module.bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, ...]:
-        if x.ndim != 4 or x.shape[1] != self.in_channels:
-            raise ValueError(f"expected input shape (N, {self.in_channels}, H, W)")
+        if x.ndim != self.spatial_dims + 2 or x.shape[1] != self.in_channels:
+            raise ValueError(f"expected {self.spatial_dims} spatial axes and {self.in_channels} channels")
         if min(x.shape[2:]) < self.min_size:
             raise ValueError(f"input spatial dimensions must be >= {self.min_size}")
 
-        height, width = x.shape[2:]
-        pad_h, pad_w = -height % self.min_size, -width % self.min_size
-
-        if self.normalization == "instance" and ((height + pad_h) // self.min_size) * ((width + pad_w) // self.min_size) <= 1:
+        shape = x.shape[2:]
+        padding = [n for size in reversed(shape) for n in (0, -size % self.min_size)]
+        if self.normalization == "instance" and prod((s + self.min_size - 1) // self.min_size for s in shape) <= 1:
             raise ValueError("InstanceNorm requires more than one spatial element at the bottleneck")
-
-        if pad_h or pad_w:
-            x = F.pad(x, (0, pad_w, 0, pad_h))
+        if any(padding):
+            x = F.pad(x, padding)
+        crop = (slice(None), slice(None), *(slice(0, size) for size in shape))
 
         nodes = {(0, 0): self.in_conv(x)}
         for i, down in enumerate(self.downs, start=1):
@@ -98,5 +107,9 @@ class UNetPlusPlus2D(nn.Module):
                 nodes[i, j] = self.nested_ups[f"x_{i}_{j}"](nodes[i + 1, j - 1], dense_skip)
 
         if self.deep_supervision:
-            return tuple(self.seg_heads[j - 1](nodes[0, j])[..., :height, :width] for j in reversed(range(1, self.depth + 1)))
-        return self.seg_heads[-1](nodes[0, self.depth])[..., :height, :width]
+            return tuple(self.seg_heads[j - 1](nodes[0, j])[crop] for j in reversed(range(1, self.depth + 1)))
+        return self.seg_heads[-1](nodes[0, self.depth])[crop]
+
+
+class UNetPlusPlus3D(UNetPlusPlus2D):
+    spatial_dims = 3

@@ -17,9 +17,17 @@ log = logging.getLogger(__name__)
 
 @hydra.main(config_path="configs", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
+    if cfg.data.mode == "2.5d":
+        context = cfg.data.get("context_slices")
+        if type(context) is not int or context < 1 or context % 2 == 0:
+            raise ValueError("2.5D context_slices must be a positive odd integer (including the target slice).")
     log.info("Starting run %s (model=%s)", cfg.run_name, cfg.model._target_)
     set_seed(cfg.seed)
     model = hydra.utils.instantiate(cfg.model).to(get_device(cfg.get("device", "auto")))
+    expected_dims = 3 if cfg.data.mode == "3d" else 2
+    expected_context = cfg.data.get("context_slices") if cfg.data.mode == "2.5d" else 1
+    if model.spatial_dims != expected_dims or cfg.model.get("context_slices", 1) != expected_context:
+        raise ValueError("Select the matching model preset (for example model=unet25d or model=unet3d) and let it set data.mode.")
     log.info("Loading the BraTS case split from %s", cfg.data.root)
     splits = load_data_split(cfg)
     log.info("Preparing train and validation loaders (including slice cache)")

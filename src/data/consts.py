@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
 
-DataMode = Literal["2d", "3d"]
+DataMode = Literal["2d", "2.5d", "3d"]
 Splits = Literal["train", "val", "test"]
 Modalities = ("t1n", "t1c", "t2w", "t2f")
 

@@ -1,7 +1,7 @@
 defaults:
-  - model: unet2d
-  - training: default
   - _self_
+  - training: default
+  - model: unet2d
 
 seed: 42
 run_name: unet2d_default
@@ -9,6 +9,7 @@ device: auto
 
 reporting:
   root: ./results/runs
+  in_place: false
   timezone: Europe/Warsaw
   max_images: 4
   sample_image_channel: 1  # t1c, see src/data/consts.py
@@ -18,8 +19,8 @@ reporting:
 data:
   root: ./data/raw/ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData
   cache_dir: ./data/cache
-  mode: 2d  # "2d" axial slices or "3d" full volumes
-  empty_frac: 0.3  # target share of tumor-free slices in each 2D subset
+  mode: 2d
+  empty_frac: 0.3  # target share of tumor-free slices / 3D training patches
   val_frac: 0.15
   test_frac: 0.15
   limit_cases: null

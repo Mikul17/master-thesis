@@ -12,21 +12,26 @@ class UpLayers(nn.Module):
         skip_channels: int,
         out_channels: int,
         bilinear: bool = True,
+        spatial_dims: int = 2,
     ) -> None:
         super().__init__()
+        self.up: nn.Module
         if bilinear:
-            self.up = nn.Upsample(scale_factor=2, mode="bilinear", align_corners=False)
+            self.up = nn.Upsample(scale_factor=2, mode="trilinear" if spatial_dims == 3 else "bilinear", align_corners=False)
             up_out = in_channels
         else:
-            self.up = nn.ConvTranspose2d(in_channels, in_channels // 2, kernel_size=2, stride=2)
+            transpose = nn.ConvTranspose3d if spatial_dims == 3 else nn.ConvTranspose2d
+            self.up = transpose(in_channels, in_channels // 2, kernel_size=2, stride=2)
             up_out = in_channels // 2
-        self.conv = DoubleConv(up_out + skip_channels, out_channels)
+        self.conv = DoubleConv(up_out + skip_channels, out_channels, spatial_dims)
 
     def forward(self, x: torch.Tensor, skip: torch.Tensor) -> torch.Tensor:
         x = self.up(x)
         # Pad if spatial dims differ by 1 (odd input sizes).
-        dy = skip.size(2) - x.size(2)
-        dx = skip.size(3) - x.size(3)
-        if dx != 0 or dy != 0:
-            x = F.pad(x, [dx // 2, dx - dx // 2, dy // 2, dy - dy // 2])
+        padding: list[int] = []
+        for target, actual in zip(reversed(skip.shape[2:]), reversed(x.shape[2:]), strict=True):
+            diff = target - actual
+            padding.extend((diff // 2, diff - diff // 2))
+        if any(padding):
+            x = F.pad(x, padding)
         return self.conv(torch.cat([skip, x], dim=1))

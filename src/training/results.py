@@ -67,6 +67,7 @@ class ResultsWriter:
             raise ValueError("reporting.max_images must be >= 0 and reporting.sample_image_channel must be in [0, 3]")
 
         self.snapshot = self.run_dir / "results"
+        self.in_place = bool(settings.get("in_place", False))
         previous = self.snapshot / "run.json"
 
         if previous.is_file() and not bool(cfg.training.get("resume", True)):
@@ -96,14 +97,18 @@ class ResultsWriter:
         root = Path(str(settings.get("root", "results/runs"))).expanduser()
         if not root.is_absolute():
             root = PROJECT_ROOT / root
-        self.directory = root.resolve() / safe_name(self.metadata["model"]) / safe_name(self.metadata["run_id"])
+        self.directory = (
+            self.snapshot if self.in_place else root.resolve() / safe_name(self.metadata["model"]) / safe_name(self.metadata["run_id"])
+        )
 
-        if self.directory == self.snapshot or self.snapshot in self.directory.parents or self.directory in self.snapshot.parents:
+        if not self.in_place and (
+            self.directory == self.snapshot or self.snapshot in self.directory.parents or self.directory in self.snapshot.parents
+        ):
             raise ValueError("reporting.root must be separate from the run directory's results snapshot")
 
         self.directory.mkdir(parents=True, exist_ok=True)
 
-        if previous.is_file() and bool(cfg.training.get("resume", True)):
+        if not self.in_place and previous.is_file() and bool(cfg.training.get("resume", True)):
             shutil.copytree(self.snapshot, self.directory, dirs_exist_ok=True)
         _write_json(self.directory / "run.json", self.metadata)
         OmegaConf.save(cfg, self.directory / "config.yaml", resolve=True)
@@ -113,8 +118,10 @@ class ResultsWriter:
         runtime = {
             "recorded_at": datetime.now(UTC).isoformat(),
             "start_epoch": start_epoch,
-            "environment": "colab" if "COLAB_RELEASE_TAG" in os.environ else "other",
+            "environment": "colab" if "COLAB_RELEASE_TAG" in os.environ else "slurm" if "SLURM_JOB_ID" in os.environ else "other",
             "colab_release_tag": os.environ.get("COLAB_RELEASE_TAG"),
+            "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
+            "slurm_array_task_id": os.environ.get("SLURM_ARRAY_TASK_ID"),
             "os": platform.platform(),
             "python_version": platform.python_version(),
             "pytorch_version": str(torch.__version__),
@@ -176,8 +183,8 @@ class ResultsWriter:
         if count <= 0:
             return 0
 
-        if images.ndim != 4 or targets.shape[1] != 3 or self.sample_image_channel >= images.shape[1]:
-            raise ValueError("Mask overlays require 2D batches with three WT/TC/ET target channels")
+        if images.ndim not in (4, 5) or targets.shape[1] != 3:
+            raise ValueError("Mask overlays require axial images or volumes with three WT/TC/ET target channels")
 
         folder = self.directory / split / f"epoch_{epoch:04d}"
         folder.mkdir(parents=True, exist_ok=True)
@@ -185,9 +192,16 @@ class ResultsWriter:
         for offset in range(count):
             index = sample_indices[offset] if sample_indices is not None else start_index + offset
             sample_name = f"case_{index:04d}" if sample_indices is not None else f"sample_{index:04d}"
-            image = images[offset, self.sample_image_channel].detach().float().cpu().numpy().T
-            target = targets[offset].detach().cpu().numpy().astype(bool).transpose(0, 2, 1)
-            prediction = (logits[offset].detach().float().sigmoid() > 0.5).cpu().numpy().transpose(0, 2, 1)
+            center = (images.shape[1] // len(Modalities)) // 2
+            background = images[offset, center * len(Modalities) + self.sample_image_channel]
+            mask, scores = targets[offset], logits[offset]
+            if images.ndim == 5:
+                areas = mask[0].sum(dim=(0, 1))
+                z = int(areas.argmax()) if areas.any() else background.shape[-1] // 2
+                background, mask, scores = background[..., z], mask[..., z], scores[..., z]
+            image = background.detach().float().cpu().numpy().T
+            target = mask.detach().cpu().numpy().astype(bool).transpose(0, 2, 1)
+            prediction = (scores.detach().float().sigmoid() > 0.5).cpu().numpy().transpose(0, 2, 1)
             finite = image[np.isfinite(image)]
             low, high = np.percentile(finite, [1, 99]) if finite.size else (0, 1)
             if high <= low:
@@ -224,6 +238,8 @@ class ResultsWriter:
     def sync(self, tb: SummaryWriter | None) -> None:
         if tb is not None:
             tb.flush()
+        if self.in_place:
+            return
         source = self.run_dir / "tb"
         if source.is_dir():
             shutil.copytree(source, self.directory / "tb", dirs_exist_ok=True)

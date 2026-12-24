@@ -10,6 +10,7 @@ from src.data.consts import Case, CaseSplit
 from src.data.model.dataset import BratsDataset
 from src.data.model.dataset_2d import BratsDataset2D
 from src.data.model.dataset_3d import BratsDataset3D
+from src.data.model.dataset_25d import BratsDataset25D
 from src.data.monai_transforms import get_val_transforms
 from src.data.split_manifest import load_or_create_split
 
@@ -48,12 +49,23 @@ def _build_loader(cfg: DictConfig, cases: list[Case], subset: str) -> DataLoader
     dataset: BratsDataset
     if mode == "2d":
         dataset = BratsDataset2D(
-            cases,
+            cases=cases,
             transforms_3d=transforms_3d,
             cache_dir=cache_dir,
             cache_key=subset,
             augment=augment,
             empty_frac=float(cfg.data.get("empty_frac", 0.0)),
+            sampling_seed=int(cfg.seed),
+        )
+    elif mode == "2.5d":
+        dataset = BratsDataset25D(
+            cases=cases,
+            transforms_3d=transforms_3d,
+            cache_dir=cache_dir,
+            cache_key=subset,
+            augment=augment,
+            context_slices=cfg.data.context_slices,
+            empty_frac=float(cfg.data.empty_frac),
             sampling_seed=int(cfg.seed),
         )
     elif mode == "3d":
@@ -63,9 +75,13 @@ def _build_loader(cfg: DictConfig, cases: list[Case], subset: str) -> DataLoader
             cache_dir=cache_dir,
             cache_key=subset,
             augment=augment,
+            patch_size=cfg.data.get("patch_size") if is_train else None,
+            patch_stride=cfg.data.get("patch_stride") if is_train else None,
+            empty_frac=float(cfg.data.get("empty_frac", 0.0)),
+            sampling_seed=int(cfg.seed),
         )
     else:
-        raise ValueError(f"mode must be '2d' or '3d', got {mode!r}")
+        raise ValueError(f"mode must be '2d', '2.5d' or '3d', got {mode!r}")
 
     num_workers = int(cfg.training.num_workers)
 
@@ -75,7 +91,7 @@ def _build_loader(cfg: DictConfig, cases: list[Case], subset: str) -> DataLoader
         shuffle=is_train,
         num_workers=num_workers,
         pin_memory=True,
-        drop_last=is_train,
+        drop_last=is_train and mode != "3d",
         persistent_workers=num_workers > 0,
     )
 
