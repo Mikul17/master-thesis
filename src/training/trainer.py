@@ -75,7 +75,7 @@ class Trainer:
         self.use_amp = bool(cfg.training.get("amp", True)) and self.device.type == "cuda"
         self.amp_dtype = torch.float16
         self.is_unetplusplus = isinstance(model, UNetPlusPlus2D)
-        if self.is_unetplusplus and self.use_amp:
+        if (self.is_unetplusplus or cfg.data.mode != "2d") and self.use_amp:
             self.use_amp = torch.cuda.is_bf16_supported(including_emulation=False)
             self.amp_dtype = torch.bfloat16
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp and self.amp_dtype == torch.float16)
@@ -95,7 +95,7 @@ class Trainer:
         validation_dataset = self.val_loader.dataset
         preview_count = min(self.results.max_images, len(validation_dataset))
         if preview_count:
-            if isinstance(validation_dataset, (BratsDataset2D, BratsDataset3D)):
+            if isinstance(validation_dataset, BratsDataset2D | BratsDataset3D):
                 self.largest_validation_index = validation_dataset.largest_tumor_index()
             else:
                 self.largest_validation_index = max(
