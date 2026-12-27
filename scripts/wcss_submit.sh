@@ -10,6 +10,8 @@ Usage: bash scripts/wcss_submit.sh [options]
   --publish-pr           Optional Colab-style PR after archiving (default off)
   --campaign NAME        Persistent run group (default brats-spatial)
   --seed 42|67|2133      Only this seed; use a different campaign for a new plan
+  --only-seed 42|67|2133 Submit only this seed from the existing plan (preserves indices)
+  --only-models LIST    Comma-separated model presets from the existing plan
   --smoke                One epoch/8 cases, default seed 42, separate run group
   --context-slices N     Odd number of 2.5D MRI slices (default 17)
   --batch-size-25d N     Default 32
@@ -31,6 +33,8 @@ parallel=6
 publish=no
 name=brats-spatial
 seed_filter=""
+only_seed=""
+only_models=""
 mode=full
 context=17
 batch25=32
@@ -47,6 +51,8 @@ while (($#)); do
         --publish-pr) publish=yes; shift ;;
         --campaign) name=${2:?Missing campaign name}; shift 2 ;;
         --seed) seed_filter=${2:?Missing seed}; shift 2 ;;
+        --only-seed) only_seed=${2:?Missing seed to submit}; shift 2 ;;
+        --only-models) only_models=${2:?Missing model list}; shift 2 ;;
         --smoke) mode=smoke; shift ;;
         --context-slices) context=${2:?Missing slice count}; shift 2 ;;
         --batch-size-25d) batch25=${2:?Missing batch size}; shift 2 ;;
@@ -71,6 +77,8 @@ done
 ((parallel <= 18)) || { echo "Maximum 18 GPU tasks" >&2; exit 2; }
 [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$ ]] || { echo "Invalid campaign name" >&2; exit 2; }
 [[ -z "$seed_filter" || "$seed_filter" =~ ^(42|67|2133)$ ]] || { echo "Invalid seed" >&2; exit 2; }
+[[ -z "$only_seed" || "$only_seed" =~ ^(42|67|2133)$ ]] || { echo "Invalid seed to submit" >&2; exit 2; }
+[[ -z "$only_models" || "$only_models" =~ ^(unet|attention_unet|unetplusplus)(25d|3d)(,(unet|attention_unet|unetplusplus)(25d|3d))*$ ]] || { echo "Invalid model list" >&2; exit 2; }
 if [[ "$mode" == smoke ]]; then
     epochs=1
     seed_filter=${seed_filter:-42}
@@ -135,7 +143,17 @@ first_tasks=()
 later_tasks=()
 ready_tasks=()
 task=0
+selected_count=0
 while IFS=$'\t' read -r seed model; do
+    if [[ -n "$only_seed" && "$seed" != "$only_seed" ]]; then
+        task=$((task + 1))
+        continue
+    fi
+    if [[ -n "$only_models" && ",$only_models," != *",$model,"* ]]; then
+        task=$((task + 1))
+        continue
+    fi
+    selected_count=$((selected_count + 1))
     run="$campaign/runs/$model/seed-$seed"
     archive="$campaign/archives/run_${seed}_${model}.zip"
     if [[ -f "$run/.training-complete" ]]; then
@@ -154,6 +172,7 @@ while IFS=$'\t' read -r seed model; do
     fi
     task=$((task + 1))
 done < "$campaign/plan.tsv"
+((selected_count > 0)) || { echo "Selected seed/models are not present in the campaign plan" >&2; exit 2; }
 
 join_indices() { local IFS=,; printf '%s' "$*"; }
 
@@ -197,5 +216,5 @@ if ((${#later_tasks[@]})); then
     printf 'Next seeds array: %s\n' "$second"
 fi
 printf 'Campaign: %s\nPrepare: %s\n' "$campaign" "$prep"
-printf 'Tasks: %s, concurrent GPUs: %s, task time limit: %s\n' "$count" "$parallel" "$time_limit"
+printf 'Selected tasks: %s/%s, concurrent GPUs: %s, task time limit: %s\n' "$selected_count" "$count" "$parallel" "$time_limit"
 printf 'Archives: %s/archives\nMonitor: bash scripts/wcss_status.sh --campaign %s%s\n' "$campaign" "$name" "$([[ "$mode" == smoke ]] && echo ' --smoke' || true)"
